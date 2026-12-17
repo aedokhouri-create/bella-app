@@ -52,7 +52,7 @@ function segredo() {
   return s;
 }
 
-function versaoSessao() {
+export function versaoSessao() {
   return getConfig("auth_versao") || "1";
 }
 
@@ -182,19 +182,31 @@ router.get("/status", (req, res) => {
   res.json({ logado: estaLogado(req), senhaConfigurada: !!senhaEsperada() });
 });
 
-router.post("/login", (req, res) => {
+// Confere a senha da Bella passando pela trava de tentativas. Usada pelo login do
+// app e pela tela que autoriza o conector do Claude (mcp/oauth.js) — as duas
+// dividem a mesma contagem de erros.
+export function conferirSenhaComTrava(senha) {
   if (!senhaEsperada()) {
-    return res.status(503).json({ erro: "Senha da Bella não configurada no servidor (CMOT_SENHA ou BELLA_SENHA)." });
+    return { ok: false, status: 503, erro: "Senha da Bella não configurada no servidor (CMOT_SENHA ou BELLA_SENHA)." };
   }
   const minutos = minutosBloqueado();
   if (minutos > 0) {
-    return res.status(429).json({ erro: `Muitas tentativas erradas. Tente de novo em ${minutos} minuto(s) ou entre com Face ID.` });
+    return { ok: false, status: 429, erro: `Muitas tentativas erradas. Tente de novo em ${minutos} minuto(s).` };
   }
-  if (!senhaConfere(req.body?.senha)) {
+  if (!senhaConfere(senha)) {
     registrarFalha();
-    return res.status(401).json({ erro: "Senha incorreta." });
+    return { ok: false, status: 401, erro: "Senha incorreta." };
   }
   falhas.n = 0;
+  return { ok: true };
+}
+
+router.post("/login", (req, res) => {
+  const r = conferirSenhaComTrava(req.body?.senha);
+  if (!r.ok) {
+    const erro = r.status === 429 ? `${r.erro.slice(0, -1)} ou entre com Face ID.` : r.erro;
+    return res.status(r.status).json({ erro });
+  }
   gravarCookie(req, res);
   res.json({ ok: true });
 });

@@ -17,11 +17,18 @@ import calendarioRouter from "./routes/calendario.js";
 import pushRouter from "./routes/push.js";
 import { iniciarTarefasAgendadas } from "./tarefasAgendadas.js";
 import authRouter, { exigeLogin } from "./auth.js";
+import { montarConectorMcp } from "./mcp/servidor.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const app = express();
+// No Render a Bella fica atrás de um proxy; isso faz o Express ver o IP e o https de verdade
+// (usados pela trava de tentativas do conector e pelos cookies).
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "15mb" })); // fotos em base64 para a leitura por IA
+
+// Conector do Claude (MCP + OAuth): fica fora de /api e tem o seu próprio login (senha → token).
+montarConectorMcp(app);
 
 app.get("/api/health", (req, res) => res.json({ ok: true, app: "Bella" }));
 app.use("/api/auth", authRouter);

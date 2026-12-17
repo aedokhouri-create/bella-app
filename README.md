@@ -77,6 +77,30 @@ As tarefas aparecem na aba **Tarefas**.
 4. O SQLite é ótimo para começar; quando quiser, dá para trocar por Postgres —
    todo o acesso ao banco está isolado em `backend/src/db.js`.
 
+## Conector do Claude (MCP)
+
+A Bella tem um conector para o Claude ler e registrar coisas nela pela conversa
+(claude.ai, app do Claude ou Claude Duet), sem abrir o app.
+
+**O que o Claude consegue fazer pelo conector:** ver, criar e concluir tarefas;
+ver, criar e marcar como pagas as contas a pagar; ver as cirurgias do dia no CMOT;
+ver contatos e memórias da Bella.
+
+**O que fica de fora:** o cofre (apólices, senhas e arquivos secretos), apagar
+qualquer coisa e enviar mensagens ou e-mails.
+
+**Como ligar (uma vez):**
+1. Publique esta versão no Render (o endereço público vem de `BELLA_URL` ou, na falta
+   dela, do próprio Render).
+2. No Claude: Configurações → Conectores → **Adicionar conector personalizado**,
+   com o endereço `https://bella-app-cp0x.onrender.com/mcp`.
+3. Clique em **Conectar**: abre uma página da Bella pedindo a **senha da Bella**.
+   Digite e autorize.
+
+O acesso vale 30 dias e se renova sozinho enquanto for usado. Para desligar na hora,
+use **Sair de todos os aparelhos** no app (isso também derruba o conector) ou remova
+o conector no Claude. O código fica em `backend/src/mcp/`.
+
 ## Privacidade
 
 Este app é **separado do app da clínica (CMOT)**: banco de dados próprio,
