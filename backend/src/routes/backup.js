@@ -37,7 +37,8 @@ router.get("/info", (req, res) => {
     existe: true,
     tamanhoBytes: stat.size,
     tamanhoLegivel: formatarTamanho(stat.size),
-    modificadoEm: stat.mtime,
+    // As últimas alterações ficam no arquivo -wal: vale a data mais nova dos dois.
+    modificadoEm: new Date(Math.max(stat.mtimeMs, fs.statSync(`${DB_PATH}-wal`, { throwIfNoEntry: false })?.mtimeMs || 0)),
     emailAtivo: !!(process.env.BACKUP_EMAIL_USER && process.env.BACKUP_EMAIL_PASS),
     ...estadoBackupNuvem(),
   });

@@ -1603,7 +1603,16 @@ function PainelBackup({ fechar, abrirSobre }) {
         {info && info.existe && (
           <p className="dica">
             {info.emailAtivo ? "🟢" : "⚪️"} Backup semanal automático por e-mail —{" "}
-            {info.emailAtivo ? "ativo" : "não configurado"}
+            {!info.emailAtivo
+              ? "não configurado"
+              : info.ultimoBackupEmail
+                ? `último em ${new Date(info.ultimoBackupEmail).toLocaleString("pt-BR")}`
+                : "ligado, o próximo sai na segunda-feira"}
+            {info.erroBackupEmail && (
+              <>
+                <br />⚠️ Última falha: {info.erroBackupEmail}
+              </>
+            )}
           </p>
         )}
         {info && info.existe && (

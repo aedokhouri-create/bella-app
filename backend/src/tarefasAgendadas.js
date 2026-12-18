@@ -12,7 +12,7 @@ import { listarContasJatai } from "./jatai.js";
 import { enviarLembretes } from "./lembretes.js";
 import { copiarArquivosParaNuvem, copiarArquivosParaDrive } from "./relatorios.js";
 import { sincronizarPendentes } from "./calendarioSync.js";
-import { gerarCopiaDoBanco, apagarCopia, backupParaNuvem, nuvemAtiva } from "./backupBanco.js";
+import { gerarCopiaDoBanco, apagarCopia, backupParaNuvem, nuvemAtiva, consolidarBanco, registrarBackupEmail } from "./backupBanco.js";
 
 const DATA_DIR = process.env.DATA_DIR || "./data";
 const DB_PATH = path.join(DATA_DIR, "nina.db");
@@ -34,8 +34,10 @@ async function rodarBackupSemanal() {
         "semanal automática.",
       anexos: [{ filename: `bella-backup-${hoje.replace(/\//g, "-")}.db`, path: copia }],
     });
+    registrarBackupEmail();
     console.log(`[agendado] Backup semanal enviado para ${EMAIL_DESTINO}`);
   } catch (err) {
+    registrarBackupEmail(err.message);
     console.error("[agendado] Erro ao enviar backup semanal:", err.message);
   } finally {
     if (copia) apagarCopia(copia);
@@ -159,6 +161,7 @@ export function iniciarTarefasAgendadas() {
   // marcadas como recorrentes ficariam paradas no mês em que foram criadas, e
   // tarefas concluídas antigas ficariam acumulando pra sempre.
   function manutencaoDiaria() {
+    consolidarBanco();
     avancarTarefasRecorrentes(isoDeHoje());
     apagarTarefasConcluidasAntigas(isoDeHoje());
     sincronizarPendentes(isoDeHoje());

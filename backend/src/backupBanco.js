@@ -18,6 +18,23 @@ export async function gerarCopiaDoBanco() {
   return destino;
 }
 
+// Junta ao arquivo principal o que está no arquivo auxiliar (WAL). Nada se perde sem
+// isso, mas assim o arquivo principal nunca fica meses para trás.
+export function consolidarBanco() {
+  try {
+    db.pragma("wal_checkpoint(TRUNCATE)");
+  } catch (erro) {
+    console.warn("[banco] não consegui consolidar:", erro.message);
+  }
+}
+
+// O backup por e-mail anota quando saiu e quando falhou, para a tela mostrar o que
+// aconteceu de verdade, e não só que está configurado.
+export function registrarBackupEmail(erro) {
+  if (!erro) setConfig("backup_email_ultimo", new Date().toISOString());
+  setConfig("backup_email_erro", erro ? `${new Date().toLocaleDateString("pt-BR", { timeZone: FUSO })}: ${erro}` : "");
+}
+
 export function apagarCopia(caminho) {
   fs.unlink(caminho, () => {});
 }
@@ -112,6 +129,8 @@ export async function backupParaNuvem() {
 
 export function estadoBackupNuvem() {
   return {
+    ultimoBackupEmail: getConfig("backup_email_ultimo"),
+    erroBackupEmail: getConfig("backup_email_erro"),
     nuvemAtiva: nuvemAtiva(),
     ultimoBackupNuvem: getConfig("backup_nuvem_ultimo"),
     erroBackupNuvem: getConfig("backup_nuvem_erro"),
