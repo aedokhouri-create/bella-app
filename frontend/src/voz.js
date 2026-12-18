@@ -69,7 +69,7 @@ function escolherVoz(preferidaSalva) {
 export async function falar(texto, aoTerminar, escolhida = vozEscolhida()) {
   pararFala();
   const minha = vez;
-  const limpo = removerEmojis(texto).replace(/[*#_`]+/g, "");
+  const limpo = removerEmojis(texto).replace(/[*#_`]+/g, "").replace(/\bDr\. ?/g, "Doutor ").replace(/\bDra\. ?/g, "Doutora ").replace(/\bKhouri\b/gi, "Curí"); // como se fala
   const fim = () => {
     if (minha !== vez) return;
     avisar(false);

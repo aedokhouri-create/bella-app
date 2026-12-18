@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CHAVE_VOZ_ESCOLHIDA, falar, liberarSom, pararFala, vozEscolhida } from "./voz.js";
 import Conversa from "./Conversa.jsx";
 import { APP_NAME } from "./config.js";
-import rostoBella from "./assets/bella/rosto.jpg";
+import { visualDoDia } from "./visual.js";
+import BellaViva from "./BellaViva.jsx";
 import {
   listarTarefas,
   atualizarTarefa,
@@ -146,9 +147,14 @@ export default function App() {
     <div className={"app" + (aba === "conversa" && estadoBella === "inicio" ? " na-capa" : "")}>
       <header className="topo">
         <div className="marca">
-          <img className={"bolha-foto " + estadoBella} src={rostoBella} alt="" />
+          <img className={"bolha-foto " + estadoBella} src={visualDoDia().rosto} alt="" />
           <strong>{APP_NAME}</strong>
         </div>
+        {aba === "conversa" && visualDoDia().video && estadoBella !== "inicio" && (
+          <div className={"presenca" + (estadoBella === "falando" ? " aberta" : "")} aria-hidden="true">
+            <BellaViva visual={visualDoDia()} falando={estadoBella === "falando"} />
+          </div>
+        )}
         <div className="topo-acoes">
           <button
             className="icone-btn"

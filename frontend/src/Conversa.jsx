@@ -7,7 +7,8 @@ import { abrirArquivo } from "./Relatorios.jsx";
 import { isoDe, formatarData } from "./App.jsx";
 import MeuDia from "./MeuDia.jsx";
 import Icone from "./Icone.jsx";
-import capaBella from "./assets/bella/capa.jpg";
+import BellaViva from "./BellaViva.jsx";
+import { visualDoDia } from "./visual.js";
 
 const MAX_ANEXOS = 10;
 const MAX_TOTAL = 20 * 1024 * 1024; // tamanho já codificado
@@ -55,6 +56,7 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
   maosLivresRef.current = maosLivres;
   ttsRef.current = ttsOn;
 
+  const visual = visualDoDia();
   const estado = ouvindo ? "ouvindo" : ocupado ? "pensando" : falando ? "falando" : mensagens.length ? "quieta" : "inicio";
   useEffect(() => aoMudarEstado(mensagens.length ? estado : "inicio"), [estado, mensagens.length]);
   useEffect(() => {
@@ -221,6 +223,16 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
     if (!ligar) pararDitado();
   }
 
+  // Tocar na foto dela: cumprimenta pelo nome (o iPhone só libera som depois de um toque).
+  function cumprimentar() {
+    if (falando) return pararFala();
+    const h = new Date().getHours();
+    const ola = h < 5 || h >= 18 ? "Boa noite" : h < 12 ? "Bom dia" : "Boa tarde";
+    const restos = ["Que bom te ver! O que vamos resolver hoje?", "Tudo certo por aí? Me conta, no que eu te ajudo?", "Estou por aqui. É só falar!"];
+    liberarSom();
+    falar(`${ola}, Dr. Aedo Khouri! ${restos[Math.floor(Math.random() * restos.length)]}`);
+  }
+
   const comecar = (frase) => {
     setTexto(frase);
     textoRef.current?.focus();
@@ -237,10 +249,10 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
     >
       <div className="mensagens">
         {mensagens.length === 0 && (
-          <div className="inicio">
-            <div className={"capa " + estado}>
-              <img src={capaBella} alt="Bella" />
-            </div>
+          <div className="tela-inicio">
+            <button type="button" className={"capa " + estado} onClick={cumprimentar} aria-label="Ouvir a Bella">
+              <BellaViva visual={visual} falando={falando} />
+            </button>
             <div className="inicio-texto">
               <h1>Oi, Aedo. Do que você precisa?</h1>
               <div className="sugestoes">
