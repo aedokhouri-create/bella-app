@@ -1,6 +1,7 @@
 // Integração com a IA da Anthropic (Claude).
 // A IA conversa em português e, quando você pede para lembrar/agendar algo,
 // ela usa a ferramenta "criar_tarefa" para transformar a fala em uma tarefa.
+import { jataiAtivo, listarContasJatai } from "./jatai.js";
 import Anthropic from "@anthropic-ai/sdk";
 import {
   criarTarefa,
@@ -80,6 +81,17 @@ const ferramentaConsultarTarefas = {
       de: { type: "string", description: "YYYY-MM-DD (opcional)" },
       ate: { type: "string", description: "YYYY-MM-DD (opcional)" },
     },
+  },
+};
+
+const ferramentaContasJatai = {
+  name: "consultar_contas_jatai",
+  description:
+    "Lê as contas a pagar pendentes da Fazenda Jataí, com vencimento e valor. Use quando ele perguntar da fazenda, " +
+    "do Jataí ou de tudo que tem para pagar. Só leitura: para lançar ou dar baixa, ele usa o próprio app do Jataí.",
+  input_schema: {
+    type: "object",
+    properties: { ate: { type: "string", description: "Vencimento até YYYY-MM-DD (opcional; inclui atrasadas)" } },
   },
 };
 
@@ -569,6 +581,7 @@ function historicoParaMensagens(historico = []) {
 const FERRAMENTAS = [
   ferramentaCriarTarefa,
   ferramentaConsultarTarefas,
+  ferramentaContasJatai,
   ferramentaAtualizarTarefa,
   ferramentaCriarContaPagar,
   ferramentaWhatsApp,
@@ -670,6 +683,18 @@ export async function conversar({ message, history, imagem }) {
           tool_use_id: bloco.id,
           content: linhas.length ? `${linhas.slice(0, 80).join("\n")}${linhas.length > 80 ? `\n(e mais ${linhas.length - 80})` : ""}` : "Nada em aberto nesse período.",
         });
+      } else if (bloco.name === "consultar_contas_jatai") {
+        let content;
+        try {
+          const lista = await listarContasJatai(bloco.input.ate);
+          content = !jataiAtivo()
+            ? "O Jataí ainda não está ligado: falta o login dele no Render (JATAI_EMAIL e JATAI_SENHA)."
+            : lista.map((c) => `vence ${c.vencimento} — ${c.titulo}${c.valor != null ? ` — R$ ${Number(c.valor).toFixed(2)}` : ""}`).join("\n") ||
+              "Nenhuma conta pendente no Jataí nesse período.";
+        } catch (err) {
+          content = `Não consegui consultar o Jataí agora: ${err.message}`;
+        }
+        toolResults.push({ type: "tool_result", tool_use_id: bloco.id, content });
       } else if (bloco.name === "atualizar_tarefa") {
         const { id, ...campos } = bloco.input;
         const tarefa = buscarTarefa(id) && atualizarTarefa(id, campos);

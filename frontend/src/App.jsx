@@ -36,6 +36,7 @@ import {
   pushTestar,
   listarModelos,
   listarCirurgias,
+  listarContasJatai,
   apagarModelo,
 } from "./api.js";
 import { parseVCF } from "./vcf.js";
@@ -1291,6 +1292,15 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
   const [sheetAberto, setSheetAberto] = useState(false);
 
   const [cirurgias, setCirurgias] = useState([]);
+  const [contasJatai, setContasJatai] = useState([]);
+  const [semJatai, setSemJatai] = useState(false);
+
+  useEffect(() => {
+    listarContasJatai()
+      .then((l) => setContasJatai(l.map((c) => ({ ...c, id: "jatai" + c.id, titulo: `Jataí: ${c.titulo}` }))))
+      .catch(() => setSemJatai(true));
+  }, []);
+
   const [semCmot, setSemCmot] = useState(false);
 
   useEffect(() => {
@@ -1318,12 +1328,12 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
       if (!mapa[t.data]) mapa[t.data] = { tarefas: [], contas: [] };
       mapa[t.data].tarefas.push(t);
     }
-    for (const c of contas) {
+    for (const c of [...contas, ...contasJatai]) {
       if (!mapa[c.vencimento]) mapa[c.vencimento] = { tarefas: [], contas: [] };
       mapa[c.vencimento].contas.push(c);
     }
     return mapa;
-  }, [tarefas, contas]);
+  }, [tarefas, contas, contasJatai]);
 
   async function alternar(t) {
     const novo = t.status === "concluida" ? "pendente" : "concluida";
@@ -1448,6 +1458,7 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
         })}
       </div>
 
+      {semJatai && <p className="dica cal-sem-cmot">Não consegui buscar as contas do Jataí agora.</p>}
       {semCmot && <p className="dica cal-sem-cmot">Não consegui buscar as cirurgias do Instituto Khouri agora.</p>}
 
       {sheetAberto && (

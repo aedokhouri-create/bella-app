@@ -8,6 +8,7 @@ import { enviarEmail } from "./email.js";
 import { enviarPush, pushAtivo } from "./push.js";
 import { listarTarefas, listarContas, avancarTarefasRecorrentes, apagarTarefasConcluidasAntigas } from "./db.js";
 import { listarCirurgiasDoDia } from "./cmot.js";
+import { listarContasJatai } from "./jatai.js";
 import { enviarLembretes } from "./lembretes.js";
 import { copiarArquivosParaNuvem } from "./relatorios.js";
 import { sincronizarPendentes } from "./calendarioSync.js";
@@ -69,7 +70,13 @@ async function rodarLembreteDiario() {
     return [];
   });
 
-  if (tarefas.length === 0 && contas.length === 0 && cirurgias.length === 0) return; // nada pra avisar hoje
+  // Inclui as atrasadas: conta vencida continua aparecendo até ser paga no Jataí.
+  const contasJatai = await listarContasJatai(daquiA3Dias).catch((err) => {
+    console.warn("[agendado] não consegui buscar contas do Jataí:", err.message);
+    return [];
+  });
+
+  if (!tarefas.length && !contas.length && !cirurgias.length && !contasJatai.length) return; // nada pra avisar hoje
 
   const linhas = [`Bom dia, doutor! Resumo de ${hoje.split("-").reverse().join("/")}:`, ""];
   if (cirurgias.length) {
@@ -94,7 +101,16 @@ async function rodarLembreteDiario() {
     }
   }
 
-  const totalItens = tarefas.length + contas.length + cirurgias.length;
+  if (contasJatai.length) {
+    linhas.push("", "Fazenda Jataí, contas a pagar:");
+    for (const c of contasJatai) {
+      const venc = c.vencimento.split("-").reverse().join("/");
+      const valor = c.valor != null ? ` — R$ ${Number(c.valor).toFixed(2)}` : "";
+      linhas.push(`- ${c.titulo}${valor} (${c.vencimento < hoje ? "venceu" : "vence"} ${venc})`);
+    }
+  }
+
+  const totalItens = tarefas.length + contas.length + cirurgias.length + contasJatai.length;
 
   if (process.env.BACKUP_EMAIL_USER && process.env.BACKUP_EMAIL_PASS) {
     try {
@@ -114,6 +130,7 @@ async function rodarLembreteDiario() {
     if (cirurgias.length) partes.push(`${cirurgias.length} cirurgia(s)`);
     if (tarefas.length) partes.push(`${tarefas.length} tarefa(s)`);
     if (contas.length) partes.push(`${contas.length} conta(s)`);
+    if (contasJatai.length) partes.push(`${contasJatai.length} conta(s) do Jataí`);
     await enviarPush({ titulo: "Bella — resumo do dia", corpo: partes.join(" · "), url: "/" });
     console.log("[agendado] Lembrete diário enviado por notificação push.");
   }

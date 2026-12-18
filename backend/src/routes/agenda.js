@@ -1,6 +1,7 @@
-// Cirurgias do CMOT para mostrar no calendário da Bella (só leitura).
+// O que vem dos outros apps para a agenda da Bella (só leitura).
 import { Router } from "express";
 import { listarCirurgiasDoPeriodo } from "../cmot.js";
+import { listarContasJatai } from "../jatai.js";
 
 const router = Router();
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -13,6 +14,15 @@ router.get("/cirurgias", async (req, res) => {
   } catch (erro) {
     console.warn("[agenda] CMOT não respondeu:", erro.message);
     res.status(502).json({ erro: "Não consegui buscar as cirurgias agora." });
+  }
+});
+
+router.get("/jatai", async (req, res) => {
+  try {
+    res.json(await listarContasJatai());
+  } catch (erro) {
+    console.warn("[agenda] Jataí não respondeu:", erro.message);
+    res.status(502).json({ erro: "Não consegui buscar as contas do Jataí agora." });
   }
 });
 

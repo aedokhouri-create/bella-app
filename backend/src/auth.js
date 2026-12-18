@@ -4,9 +4,9 @@
 // usava o chat (e, por ele, a agenda cirúrgica do CMOT). Agora toda rota /api
 // exige a sessão, menos as de login.
 //
-// A senha é a mesma do CMOT (CMOT_SENHA, que já está configurada no Render para a
-// integração) — ou BELLA_SENHA, se você quiser uma senha só da Bella. Sem nenhuma
-// das duas, o login fica fechado (nunca aberto).
+// A senha é só da Bella (BELLA_SENHA, no Render). A do CMOT não serve: outras pessoas
+// da clínica podem conhecê-la. Sem BELLA_SENHA, a entrada por senha fica fechada
+// (nunca aberta); o Face ID já ativado continua funcionando.
 import { Router } from "express";
 import crypto from "node:crypto";
 import {
@@ -38,7 +38,7 @@ function limpar(valor) {
 }
 
 function senhaEsperada() {
-  return limpar(process.env.BELLA_SENHA) || limpar(process.env.CMOT_SENHA) || null;
+  return limpar(process.env.BELLA_SENHA) || null;
 }
 
 // Segredo que assina as sessões. Fica guardado no banco para que reiniciar o
@@ -187,7 +187,7 @@ router.get("/status", (req, res) => {
 // dividem a mesma contagem de erros.
 export function conferirSenhaComTrava(senha) {
   if (!senhaEsperada()) {
-    return { ok: false, status: 503, erro: "Senha da Bella não configurada no servidor (CMOT_SENHA ou BELLA_SENHA)." };
+    return { ok: false, status: 503, erro: "Falta criar a senha da Bella no Render (BELLA_SENHA)." };
   }
   const minutos = minutosBloqueado();
   if (minutos > 0) {

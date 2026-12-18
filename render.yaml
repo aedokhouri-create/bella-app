@@ -29,8 +29,15 @@ services:
         sync: false
       - key: CMOT_SENHA
         sync: false
-      # Senha de entrada da Bella. Opcional: sem ela, vale a mesma do CMOT (CMOT_SENHA).
+      # Senha de entrada da Bella. Obrigatória: a senha do CMOT não é aceita.
       - key: BELLA_SENHA
+        sync: false
+      # Fazenda Jataí: login do Dr. Aedo, para ler as contas a pagar.
+      - key: JATAI_BASE_URL
+        value: https://jatai-app-mv0g.onrender.com
+      - key: JATAI_EMAIL
+        sync: false
+      - key: JATAI_SENHA
         sync: false
       # Backblaze para o backup diário do banco — podem ser os mesmos valores do CMOT.
       - key: B2_ENDPOINT
