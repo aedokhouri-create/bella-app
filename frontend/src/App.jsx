@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CHAVE_VOZ_ESCOLHIDA, pararFala } from "./voz.js";
+import { CHAVE_VOZ_ESCOLHIDA, falar, liberarSom, pararFala, vozEscolhida } from "./voz.js";
 import Conversa from "./Conversa.jsx";
 import { APP_NAME } from "./config.js";
 import rostoBella from "./assets/bella/rosto.jpg";
@@ -30,7 +30,6 @@ import {
   listarMemorias,
   apagarMemoria,
   vozStatus,
-  sintetizarVoz,
   calendarioStatus,
   pushChavePublica,
   pushInscrever,
@@ -157,6 +156,7 @@ export default function App() {
               // Sempre interrompe uma fala em andamento na hora, além de alternar
               // se as próximas respostas devem falar sozinhas ou não.
               pararFala();
+              if (!ttsOn) liberarSom();
               setTtsOn((v) => !v);
             }}
             aria-label={ttsOn ? "Desligar a voz da Bella" : "Ligar a voz da Bella"}
@@ -1345,16 +1345,14 @@ function PainelSobre({ fechar }) {
 function PainelVoz({ fechar }) {
   const [vozes, setVozes] = useState([]);
   const [vozesGoogle, setVozesGoogle] = useState([]);
-  const [googleDisponivel, setGoogleDisponivel] = useState(false);
-  const [escolhida, setEscolhida] = useState(() => localStorage.getItem(CHAVE_VOZ_ESCOLHIDA) || "");
+  const [escolhida, setEscolhida] = useState(vozEscolhida);
   const [testando, setTestando] = useState("");
 
   useEffect(() => {
     if (!("speechSynthesis" in window)) return;
     function atualizar() {
       const todas = window.speechSynthesis.getVoices();
-      const pt = todas.filter((v) => v.lang?.toLowerCase().startsWith("pt"));
-      setVozes(pt.length ? pt : todas);
+      setVozes(todas.filter((v) => v.lang?.toLowerCase().startsWith("pt")));
     }
     atualizar();
     window.speechSynthesis.addEventListener("voiceschanged", atualizar);
@@ -1363,95 +1361,46 @@ function PainelVoz({ fechar }) {
 
   useEffect(() => {
     vozStatus()
-      .then((s) => {
-        setGoogleDisponivel(s.disponivel);
-        setVozesGoogle(s.vozes || []);
-      })
+      .then((s) => setVozesGoogle(s.disponivel ? s.vozes : []))
       .catch(() => {});
+    return pararFala;
   }, []);
 
+  // Tocar numa voz já escolhe e faz ela falar.
   function escolher(id) {
     setEscolhida(id);
     localStorage.setItem(CHAVE_VOZ_ESCOLHIDA, id);
-  }
-
-  function testarNavegador(nome) {
-    if (!("speechSynthesis" in window)) return;
-    const voz = vozes.find((v) => v.name === nome);
-    const u = new SpeechSynthesisUtterance("Oi, Aedo! Essa é a minha voz.");
-    u.lang = "pt-BR";
-    if (voz) u.voice = voz;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(u);
-  }
-
-  async function testarGoogle(id) {
     setTestando(id);
-    try {
-      const { audioBase64 } = await sintetizarVoz("Oi, Aedo! Essa é a minha voz.", id);
-      const audio = new Audio(`data:audio/mp3;base64,${audioBase64}`);
-      audio.onended = () => setTestando("");
-      audio.onerror = () => setTestando("");
-      audio.play();
-    } catch {
-      setTestando("");
-      alert("Não consegui testar essa voz agora.");
-    }
+    liberarSom();
+    falar("Oi, Aedo! Seu relatório ficou pronto. Quer que eu te lembre das cirurgias de amanhã?", () => setTestando(""), id);
   }
+
+  const atual = escolhida === "google:" && vozesGoogle.length ? `google:${vozesGoogle[0].id}` : escolhida;
+  const opcao = (id, nome) => (
+    <button key={id} type="button" className={"voz-opcao" + (atual === id ? " sel" : "")} aria-pressed={atual === id} onClick={() => escolher(id)}>
+      <span className="voz-nome">{nome}</span>
+      <small>{testando === id ? "Falando" : atual === id ? "Em uso" : "Ouvir e usar"}</small>
+    </button>
+  );
+  const novas = vozesGoogle.filter((v) => v.id.includes("Chirp3"));
+  const antigas = vozesGoogle.filter((v) => !v.id.includes("Chirp3"));
 
   return (
     <div className="modal-fundo" onClick={fechar}>
       <div className="modal-backup" onClick={(e) => e.stopPropagation()}>
         <div className="modal-topo">
-          <strong>🗣️ Voz da Bella</strong>
-          <button className="fechar" onClick={fechar}>
-            ✕
-          </button>
+          <strong>Voz da Bella</strong>
+          <button className="fechar" onClick={fechar} aria-label="Fechar">✕</button>
         </div>
-
-        <p className="dica">Escolha a voz que a Bella vai usar para falar com você.</p>
-
-        {googleDisponivel && (
-          <>
-            <div className="categoria-titulo">✨ Vozes naturais (Google)</div>
-            <div className="lista-vozes">
-              {vozesGoogle.map((v) => {
-                const id = `google:${v.id}`;
-                return (
-                  <div key={id} className={"voz-opcao" + (escolhida === id ? " sel" : "")}>
-                    <button className="voz-nome" onClick={() => escolher(id)}>
-                      {escolhida === id ? "●" : "○"} {v.nome}
-                    </button>
-                    <button className="voz-testar" onClick={() => testarGoogle(v.id)} title="Ouvir esta voz">
-                      {testando === v.id ? "…" : "▶"}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-
-        <div className="categoria-titulo">🔊 Vozes do navegador (grátis, mais robóticas)</div>
-        {vozes.length === 0 ? (
-          <p className="dica">
-            Seu navegador não encontrou vozes em português ainda. Tente abrir de novo, ou
-            use o Safari (iPhone/iPad) ou o Chrome.
-          </p>
-        ) : (
+        <p className="dica">Toque em uma voz para ouvir. A última que você tocar fica valendo neste aparelho.</p>
+        {novas.length > 0 && <div className="lista-vozes">{novas.map((v) => opcao(`google:${v.id}`, v.nome))}</div>}
+        <details className="outras-vozes" open={!novas.length}>
+          <summary>Outras vozes, mais artificiais</summary>
           <div className="lista-vozes">
-            {vozes.map((v) => (
-              <div key={v.name} className={"voz-opcao" + (escolhida === v.name ? " sel" : "")}>
-                <button className="voz-nome" onClick={() => escolher(v.name)}>
-                  {escolhida === v.name ? "●" : "○"} {v.name}
-                </button>
-                <button className="voz-testar" onClick={() => testarNavegador(v.name)} title="Ouvir esta voz">
-                  ▶
-                </button>
-              </div>
-            ))}
+            {antigas.map((v) => opcao(`google:${v.id}`, v.nome))}
+            {vozes.map((v) => opcao(v.name, `${v.name} (do aparelho)`))}
           </div>
-        )}
+        </details>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 // Conversa com a Bella: texto, ditado, fotos e PDFs juntos, e os documentos prontos.
 import { useEffect, useRef, useState } from "react";
 import { enviarMensagem, buscarResposta } from "./api.js";
-import { falar, pararFala, aoMudarFala } from "./voz.js";
+import { falar, pararFala, aoMudarFala, liberarSom } from "./voz.js";
 import { prepararAnexo } from "./fotos.js";
 import { abrirArquivo } from "./Relatorios.jsx";
 import { isoDe, formatarData } from "./App.jsx";
@@ -127,6 +127,7 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
     pararDitado();
     pararFala();
     setAviso("");
+    if (ttsOn) liberarSom();
     const id = crypto.randomUUID();
     localStorage.setItem(CHAVE_PEDIDO, id);
     const historico = paraHistorico(mensagens);
@@ -213,6 +214,7 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
 
   function alternarMaosLivres() {
     const ligar = !maosLivres;
+    if (ligar && ttsOn) liberarSom();
     maosLivresRef.current = ligar;
     setMaosLivres(ligar);
     if (ligar && !ocupado) ouvir();
@@ -414,7 +416,10 @@ function Mensagem({ m, irPara }) {
       {m.memorias?.map((x) => <div key={x.id} className="chip-tarefa chip-memoria">Vou lembrar: {x.conteudo}</div>)}
       {m.modelos?.map((x) => <div key={x.id} className="chip-tarefa chip-memoria">Modelo salvo: {x.nome}</div>)}
       {m.role === "assistant" && m.text && (
-        <button type="button" className="btn-ouvir" onClick={() => falar(m.text)}>
+        <button type="button" className="btn-ouvir" onClick={() => {
+          liberarSom();
+          falar(m.text);
+        }}>
           <Icone nome="som" tamanho={16} /> Ouvir
         </button>
       )}

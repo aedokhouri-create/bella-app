@@ -12,31 +12,45 @@ function removerEmojis(txt) {
     .trim();
 }
 
-// Único áudio de voz (Google) tocando por vez — módulo, não estado de
-// componente, pra o botão de som no topo conseguir interromper de qualquer lugar.
-let audioVozAtual = null;
+// Um único tocador para toda a vida do app. O iPhone só deixa tocar som depois de um
+// toque na tela; liberado uma vez, este mesmo tocador continua valendo para as respostas
+// que chegam minutos depois. Criar um novo a cada fala era o que a fazia cair na voz robótica.
+const tocador = typeof Audio === "undefined" ? null : new Audio();
+// 0,05 s de silêncio em WAV.
+const SILENCIO = "data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACA" + "gICA".repeat(133);
+let liberado = false;
 let vez = 0; // cada fala nova invalida as anteriores
 let avisar = () => {};
 // A tela usa para dar vida à imagem dela enquanto fala.
 export const aoMudarFala = (fn) => (avisar = fn);
 
+// Chamar dentro de um toque na tela (enviar, mãos livres, ligar o som).
+export function liberarSom() {
+  if (liberado || !tocador) return;
+  liberado = true;
+  tocador.src = SILENCIO;
+  tocador.play().catch(() => (liberado = false));
+}
+
+// Sem escolha dele, vale a voz natural padrão do servidor, nunca a do aparelho.
+export const vozEscolhida = () => localStorage.getItem(CHAVE_VOZ_ESCOLHIDA) || "google:";
+
 export function pararFala() {
   vez++;
   avisar(false);
   window.speechSynthesis?.cancel();
-  if (audioVozAtual) {
-    audioVozAtual.pause();
-    audioVozAtual = null;
+  if (tocador) {
+    tocador.onended = tocador.onerror = null;
+    tocador.pause();
   }
 }
 
 // Escolhe a melhor voz em português disponível no navegador (varia por
 // aparelho/navegador — o iOS Safari costuma ter "Luciana" como a mais natural).
 // Se o usuário já escolheu uma voz nas configurações, usa essa em vez de adivinhar.
-export function escolherVoz() {
+function escolherVoz(preferidaSalva) {
   const vozes = window.speechSynthesis?.getVoices() || [];
   if (!vozes.length) return null;
-  const preferidaSalva = localStorage.getItem(CHAVE_VOZ_ESCOLHIDA);
   if (preferidaSalva) {
     const escolhida = vozes.find((v) => v.name === preferidaSalva);
     if (escolhida) return escolhida;
@@ -52,24 +66,22 @@ export function escolherVoz() {
 }
 
 // Fala o texto. aoTerminar só é chamado se ela chegou ao fim (não se foi interrompida).
-export async function falar(texto, aoTerminar) {
+export async function falar(texto, aoTerminar, escolhida = vozEscolhida()) {
   pararFala();
   const minha = vez;
-  const limpo = removerEmojis(texto);
+  const limpo = removerEmojis(texto).replace(/[*#_`]+/g, "");
   const fim = () => {
     if (minha !== vez) return;
     avisar(false);
     aoTerminar?.();
   };
-  const escolhida = localStorage.getItem(CHAVE_VOZ_ESCOLHIDA) || "";
   if (escolhida.startsWith("google:")) {
     try {
       const { audioBase64 } = await sintetizarVoz(limpo, escolhida.slice(7));
       if (minha !== vez) return;
-      audioVozAtual = new Audio(`data:audio/mp3;base64,${audioBase64}`);
-      audioVozAtual.onended = fim;
-      audioVozAtual.onerror = fim;
-      await audioVozAtual.play();
+      tocador.src = `data:audio/mp3;base64,${audioBase64}`;
+      tocador.onended = tocador.onerror = fim;
+      await tocador.play();
       if (minha === vez) avisar(true);
       return;
     } catch {
@@ -80,7 +92,7 @@ export async function falar(texto, aoTerminar) {
   const u = new SpeechSynthesisUtterance(limpo);
   u.lang = "pt-BR";
   u.pitch = 1.05;
-  const voz = escolherVoz();
+  const voz = escolherVoz(escolhida);
   if (voz) u.voice = voz;
   u.onstart = () => minha === vez && avisar(true);
   u.onend = fim;
