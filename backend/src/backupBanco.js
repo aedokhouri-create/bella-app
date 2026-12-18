@@ -41,6 +41,10 @@ function s3() {
   return cliente;
 }
 
+export async function enviarArquivoNuvem(chave, corpo, tipo) {
+  await s3().send(new PutObjectCommand({ Bucket: process.env.B2_BUCKET, Key: chave, Body: corpo, ContentType: tipo }));
+}
+
 function dataLocal(data) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: FUSO, year: "numeric", month: "2-digit", day: "2-digit" }).format(data);
 }
@@ -53,7 +57,7 @@ function chaveDoDia(data) {
 // Total de registros: se o banco subir vazio ou muito menor (disco /data não
 // montado), o backup se recusa a substituir a cópia boa do dia.
 function contarRegistros() {
-  const tabelas = ["tarefas", "contas_pagar", "contatos", "notas_secretas", "memorias"];
+  const tabelas = ["tarefas", "contas_pagar", "contatos", "notas_secretas", "memorias", "relatorios"];
   return tabelas.reduce((total, t) => {
     try {
       return total + db.prepare(`SELECT COUNT(*) AS c FROM ${t}`).get().c;

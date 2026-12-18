@@ -11,7 +11,17 @@ import {
   listarModelos,
   criarModelo,
 } from "./db.js";
-import { gerarDocumentoDocx } from "./documentos.js";
+import { montarDocx } from "./documentos.js";
+import { gerarPdf } from "./documentoPdf.js";
+import {
+  SITUACOES,
+  PARA_RESOLVER,
+  listarRelatorios,
+  buscarRelatorio,
+  criarRelatorio,
+  atualizarRelatorio,
+  guardarArquivo,
+} from "./relatorios.js";
 import { cadastrarCirurgiaNoCmot, listarCirurgiasDoDia } from "./cmot.js";
 import { sincronizarTarefaApple, sincronizarContaApple, sincronizarTarefaGoogle, sincronizarContaGoogle } from "./calendarioSync.js";
 
@@ -107,9 +117,9 @@ const ferramentaWhatsApp = {
 };
 
 const ferramentaGerarDocumento = {
-  name: "gerar_documento_docx",
+  name: "gerar_documento",
   description:
-    "Gera um documento médico/legal de verdade (arquivo .docx para baixar) — use quando " +
+    "Gera um documento médico/legal de verdade (PDF, guardado na aba Relatórios) — use quando " +
     "ele pedir um relatório médico, laudo, contestação de glosa, orçamento hospitalar/de " +
     "honorários ou atestado (por foto de guia/documento + comando, ou só por comando). " +
     "Ele é médico ASSISTENTE, não perito: nunca escreva conclusão pericial, nexo causal " +
@@ -123,6 +133,29 @@ const ferramentaGerarDocumento = {
   input_schema: {
     type: "object",
     properties: {
+      controle: {
+        type: "object",
+        description: "Dados para a aba Relatórios (não aparecem no documento)",
+        properties: {
+          paciente: { type: "string", description: "Nome completo do paciente" },
+          convenio: { type: "string" },
+          tipo: {
+            type: "string",
+            description:
+              "Um destes, se servir: Contestação de glosa, Relatório técnico (justificativa), Relatório preventivo de " +
+              "códigos, Relatório de urgência / encaminhamento, Relatório para INSS / afastamento, Relatório de " +
+              "sequelas, Relatório de reembolso, Orçamento, Atestado",
+          },
+          assunto: { type: "string", description: "Uma frase curta dizendo do que se trata" },
+        },
+        required: ["paciente", "tipo", "assunto"],
+      },
+      relatorio_id: {
+        type: "integer",
+        description:
+          "Só para CORRIGIR ou refazer um relatório que já está na aba Relatórios: o id dele. A versão nova fica junto da antiga.",
+      },
+      formato: { type: "string", enum: ["pdf", "word"], description: "Padrão pdf. Use word só se ele pedir Word." },
       titulo: {
         type: "string",
         description:
@@ -176,9 +209,78 @@ const ferramentaGerarDocumento = {
           "data/CID-10 notadas). NÃO entra no documento — é só para você contar pra ele no chat.",
       },
     },
-    required: ["titulo", "identificacao", "secoes"],
+    required: ["controle", "titulo", "identificacao", "secoes"],
   },
 };
+
+const ferramentaConsultarRelatorios = {
+  name: "consultar_relatorios",
+  description:
+    "Consulta o controle de relatórios dele (paciente, convênio, situação, próximo passo, arquivos). Use quando " +
+    "ele perguntar como está um relatório, o que está pendente ou aguardando resposta, e antes de atualizar ou " +
+    "refazer um relatório, para achar o id. É só leitura.",
+  input_schema: {
+    type: "object",
+    properties: {
+      busca: { type: "string", description: "Nome do paciente, convênio ou assunto" },
+      grupo: { type: "string", enum: ["para_resolver", "aguardando", "todos"], description: "Padrão: todos" },
+    },
+  },
+};
+
+const ferramentaAtualizarRelatorio = {
+  name: "atualizar_relatorio",
+  description:
+    "Atualiza o controle de um relatório quando ele contar o que aconteceu (ex.: 'o da Iara foi autorizado', " +
+    "'já mandei o do Marcos'). Ache o id antes com consultar_relatorios; se houver mais de um possível, pergunte qual é.",
+  input_schema: {
+    type: "object",
+    properties: {
+      id: { type: "integer" },
+      situacao: { type: "string", enum: SITUACOES },
+      proximo_passo: { type: "string", description: "O que falta fazer ou observação; vazio apaga o que havia" },
+      enviado_para: { type: "string" },
+    },
+    required: ["id"],
+  },
+};
+
+const semAcento = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+function textoConsultaRelatorios({ busca, grupo }) {
+  const palavras = semAcento(busca).split(/\s+/).filter(Boolean);
+  const achados = listarRelatorios().filter((r) => {
+    if (grupo === "para_resolver" && !PARA_RESOLVER.includes(r.situacao)) return false;
+    if (grupo === "aguardando" && r.situacao !== "Aguardando resposta") return false;
+    const texto = semAcento([r.paciente, r.convenio, r.tipo, r.assunto].join(" "));
+    return palavras.every((p) => texto.includes(p));
+  });
+  if (!achados.length) return "Nenhum relatório encontrado.";
+  const linhas = achados.slice(0, 40).map((r) =>
+    [
+      `id ${r.id}`, r.data || "sem data", r.paciente, r.convenio, r.tipo, r.assunto, `situação: ${r.situacao}`,
+      r.enviado_para && `enviado para: ${r.enviado_para}`, r.proximo_passo && `próximo passo: ${r.proximo_passo}`,
+      `${r.arquivos.length} arquivo(s)`,
+    ].filter(Boolean).join(" — ")
+  );
+  return `${achados.length} relatório(s)${achados.length > 40 ? ", mostrando os 40 mais recentes" : ""}:\n${linhas.join("\n")}`;
+}
+
+// Cria o arquivo e já guarda na aba Relatórios.
+async function gerarEGuardarDocumento({ controle, relatorio_id, formato, ...dados }) {
+  const word = formato === "word";
+  if (relatorio_id && !buscarRelatorio(relatorio_id)) throw new Error(`não existe relatório com id ${relatorio_id}`);
+  const conteudo = word ? await montarDocx(dados) : await gerarPdf(dados);
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bahia" }).format(new Date());
+  const relatorio = relatorio_id
+    ? buscarRelatorio(relatorio_id)
+    : criarRelatorio({ ...controle, data: hoje, medico: dados.fechamento?.nome || "Dr. Aedo Khouri", situacao: "Rascunho" });
+  const nome = `${controle?.tipo || dados.titulo} - ${relatorio.paciente} - ${hoje.split("-").reverse().join("-")}.${word ? "docx" : "pdf"}`
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/\s+/g, " ");
+  const arquivo = guardarArquivo(relatorio.id, nome, conteudo);
+  return { relatorio, arquivo };
+}
 
 const ferramentaSalvarMemoria = {
   name: "salvar_memoria",
@@ -419,11 +521,14 @@ function sistema(memorias = [], modelos = []) {
     "categoria 'Seguros & Apólices', pra ficar protegido com o PIN dele.\n\n" +
     "Quando ele pedir um relatório médico, laudo, contestação de glosa, orçamento " +
     "hospitalar/de honorários ou atestado (por foto de guia/documento + comando, ou só " +
-    "por comando), use a ferramenta gerar_documento_docx — ela gera um arquivo .docx de " +
-    "verdade, pronto para baixar. Preencha todos os campos que a ferramenta pedir seguindo " +
+    "por comando), use a ferramenta gerar_documento — ela cria um PDF de verdade e já " +
+    "guarda na aba Relatórios. Word só se ele pedir. Nunca invente código CBHPM/TUSS, CID, " +
+    "norma ou artigo científico: se não tiver certeza, deixe '[____]' e avise. Confira a " +
+    "grafia do nome do paciente com o documento enviado. Se ele pedir para corrigir um " +
+    "relatório, gere de novo com o relatorio_id dele. Preencha todos os campos que a ferramenta pedir seguindo " +
     "as regras dela (médico assistente, não perito; sem campo em branco silencioso; " +
     "conferir coerência de datas/CID-10 antes). Depois de gerar, avise em uma frase curta " +
-    "e natural que o arquivo está pronto pra baixar — e se houver algo para ele revisar ou " +
+    "e natural que o arquivo está na aba Relatórios — e se houver algo para ele revisar ou " +
     "preencher, conte isso também, sempre deixando claro que é um rascunho para conferir, " +
     "nunca diga que está pronto para enviar.\n\n" +
     "Quando ele pedir EXPLICITAMENTE pra cadastrar/registrar uma cirurgia no CMOT (sistema " +
@@ -471,6 +576,8 @@ const FERRAMENTAS = [
   ferramentaCriarContaPagar,
   ferramentaWhatsApp,
   ferramentaGerarDocumento,
+  ferramentaConsultarRelatorios,
+  ferramentaAtualizarRelatorio,
   ferramentaCadastrarCirurgiaCmot,
   ferramentaConsultarCirurgiasCmot,
   ferramentaSalvarMemoria,
@@ -516,18 +623,23 @@ export async function conversar({ message, history, imagem }) {
   const memoriasAtuais = listarMemorias();
   const modelosAtuais = listarModelos();
 
+  // Conversa comum é rápida; documento médico merece mais cuidado. Olha também as
+  // últimas mensagens, porque a foto costuma vir depois do pedido.
+  const recente = [message, ...(history || []).slice(-4).map((m) => m.text)].join(" ");
+  const esforco = /relat[oó]rio|laudo|glosa|or[çc]amento|atestado/i.test(recente) ? "medium" : "low";
+
   let resp;
-  for (let volta = 0; volta < 4; volta++) {
+  for (let volta = 0; volta < 6; volta++) {
     // Fallback automático no servidor: se o modelo recusar um pedido por engano
     // (classificadores de segurança), a Anthropic tenta de novo em outro modelo.
     resp = await client.beta.messages.create({
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       model: MODEL,
-      max_tokens: 4096, // relatórios/documentos gerados podem ser longos
+      max_tokens: 16000, // relatórios/documentos gerados podem ser longos
       system: sistema(memoriasAtuais, modelosAtuais),
       tools: FERRAMENTAS,
-      output_config: { effort: "low" }, // conversa rápida e barata — não precisa de raciocínio profundo
+      output_config: { effort: esforco },
       messages,
     });
 
@@ -566,16 +678,30 @@ export async function conversar({ message, history, imagem }) {
           content: resultado.mensagemParaIA,
           is_error: !resultado.ok,
         });
-      } else if (bloco.name === "gerar_documento_docx") {
+      } else if (bloco.name === "consultar_relatorios") {
+        toolResults.push({ type: "tool_result", tool_use_id: bloco.id, content: textoConsultaRelatorios(bloco.input) });
+      } else if (bloco.name === "atualizar_relatorio") {
+        const { id, situacao, proximo_passo, enviado_para } = bloco.input;
+        const campos = Object.fromEntries(
+          Object.entries({ situacao, proximo_passo, enviado_para }).filter(([, v]) => v !== undefined)
+        );
+        const r = atualizarRelatorio(id, campos);
+        toolResults.push({
+          type: "tool_result",
+          tool_use_id: bloco.id,
+          content: r ? `Atualizado: ${r.paciente} — ${r.tipo || "relatório"} — situação: ${r.situacao}.` : `Não existe relatório com id ${id}.`,
+          is_error: !r,
+        });
+      } else if (bloco.name === "gerar_documento") {
         const { avisos, ...dadosDocumento } = bloco.input;
         try {
-          const { id } = await gerarDocumentoDocx(dadosDocumento);
-          documentosGerados.push({ id, url: `/api/documentos/${id}`, titulo: dadosDocumento.titulo });
+          const { relatorio, arquivo } = await gerarEGuardarDocumento(dadosDocumento);
+          documentosGerados.push({ id: arquivo.id, relatorioId: relatorio.id, nome: arquivo.nome, titulo: dadosDocumento.titulo });
           toolResults.push({
             type: "tool_result",
             tool_use_id: bloco.id,
             content:
-              `Documento gerado com sucesso (id ${id}). ` +
+              `Documento gerado e guardado na aba Relatórios (id ${relatorio.id}). ` +
               (avisos ? `Avisos para o usuário: ${avisos}` : "Sem avisos pendentes.") +
               " Lembre o usuário que é um rascunho para ele revisar antes de usar.",
           });
@@ -674,6 +800,9 @@ export async function conversar({ message, history, imagem }) {
     };
   }
 
+  // Parou no meio (texto longo demais ou passos demais): não pode dizer "Pronto!".
+  const incompleto = resp.stop_reason === "max_tokens" || resp.stop_reason === "tool_use";
+
   const reply = resp.content
     .filter((b) => b.type === "text")
     .map((b) => b.text)
@@ -681,7 +810,9 @@ export async function conversar({ message, history, imagem }) {
     .trim();
 
   return {
-    reply: reply || "Pronto!",
+    reply: incompleto
+      ? `${reply} Não consegui terminar esse pedido. Confira na aba Relatórios o que ficou pronto e me peça só o que faltou.`.trim()
+      : reply || "Pronto!",
     tarefas: tarefasCriadas,
     contas: contasCriadas,
     acoesWhatsApp,

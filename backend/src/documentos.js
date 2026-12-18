@@ -15,7 +15,6 @@ import {
 } from "docx";
 import fs from "node:fs";
 import path from "node:path";
-import crypto from "node:crypto";
 
 const DATA_DIR = process.env.DATA_DIR || "./data";
 const DOCS_DIR = path.join(DATA_DIR, "documentos");
@@ -56,8 +55,8 @@ function paragrafosSecoes(secoes) {
 }
 
 // Recebe { titulo, subtitulo, identificacao: {rótulo: valor}, secoes: [{titulo, texto}],
-// fechamento: { local, data, nome, especialidade, crm } } e devolve { id, nomeArquivo }.
-export async function gerarDocumentoDocx({ titulo, subtitulo, identificacao, secoes, fechamento }) {
+// fechamento: { local, data, nome, especialidade, crm } } e devolve o conteúdo do .docx.
+export async function montarDocx({ titulo, subtitulo, identificacao, secoes, fechamento }) {
   const f = fechamento || {};
   const doc = new Document({
     sections: [
@@ -92,13 +91,10 @@ export async function gerarDocumentoDocx({ titulo, subtitulo, identificacao, sec
     ],
   });
 
-  const buffer = await Packer.toBuffer(doc);
-  const id = crypto.randomUUID();
-  const nomeArquivo = `${id}.docx`;
-  fs.writeFileSync(path.join(DOCS_DIR, nomeArquivo), buffer);
-  return { id, nomeArquivo };
+  return Packer.toBuffer(doc);
 }
 
+// Documentos gerados antes da aba Relatórios — continuam baixando pela conversa.
 export function caminhoDocumento(id) {
   const arquivo = path.join(DOCS_DIR, `${id}.docx`);
   return fs.existsSync(arquivo) ? arquivo : null;

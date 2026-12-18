@@ -24,6 +24,7 @@
     "googleapis": "^173.0.0",
     "node-cron": "^4.6.0",
     "nodemailer": "^9.0.3",
+    "pdfkit": "^0.21.0",
     "tsdav": "^2.3.1",
     "web-push": "^3.6.7"
   },

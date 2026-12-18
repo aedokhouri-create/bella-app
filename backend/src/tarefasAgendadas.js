@@ -8,6 +8,7 @@ import { enviarEmail } from "./email.js";
 import { enviarPush, pushAtivo } from "./push.js";
 import { listarTarefas, listarContas, avancarTarefasRecorrentes, apagarTarefasConcluidasAntigas } from "./db.js";
 import { listarCirurgiasDoDia } from "./cmot.js";
+import { copiarArquivosParaNuvem } from "./relatorios.js";
 import { sincronizarPendentes } from "./calendarioSync.js";
 import { gerarCopiaDoBanco, apagarCopia, backupParaNuvem, nuvemAtiva } from "./backupBanco.js";
 
@@ -125,6 +126,7 @@ export function iniciarTarefasAgendadas() {
     avancarTarefasRecorrentes(isoDeHoje());
     apagarTarefasConcluidasAntigas(isoDeHoje());
     sincronizarPendentes(isoDeHoje());
+    copiarArquivosParaNuvem();
   }
   manutencaoDiaria();
   cron.schedule("5 0 * * *", manutencaoDiaria, { timezone: FUSO });
