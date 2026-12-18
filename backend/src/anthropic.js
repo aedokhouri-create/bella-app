@@ -283,7 +283,16 @@ const ferramentaConsultarCirurgiasCmot = {
   },
 };
 
-function montarLinkWhatsApp(numero, conta, mensagem) {
+// Contato salvo sem o código do país ("71 99999-8888", "071...") ganha o 55 do Brasil —
+// sem ele o WhatsApp abre o número de outro país. Os que já têm código ficam como estão.
+function comCodigoDoPais(numero) {
+  const n = String(numero).replace(/^0+/, "");
+  const brasileiroSemCodigo = /^[1-9]\d[2-9]\d{7}$/.test(n) || /^[1-9]\d9\d{8}$/.test(n);
+  return brasileiroSemCodigo ? `55${n}` : n;
+}
+
+function montarLinkWhatsApp(numeroSalvo, conta, mensagem) {
+  const numero = comCodigoDoPais(numeroSalvo);
   const texto = encodeURIComponent(mensagem || "");
   if (conta === "profissional") {
     return `whatsapp-business://send?phone=${numero}&text=${texto}`;

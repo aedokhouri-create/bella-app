@@ -19,6 +19,7 @@ import {
   cofreApagarArquivo,
   listarContatos,
   criarContato,
+  importarContatos,
   apagarContato,
   listarContas,
   criarConta,
@@ -36,6 +37,7 @@ import {
   listarModelos,
   apagarModelo,
 } from "./api.js";
+import { parseVCF } from "./vcf.js";
 
 const hojeChave = () => "nina_chat_" + new Date().toISOString().slice(0, 10);
 
@@ -138,31 +140,6 @@ async function ativarNotificacoesPush() {
   }
   await pushInscrever(inscricao.toJSON());
   return "ok";
-}
-
-// Extrai {nome, telefone} de cada contato de um arquivo .vcf exportado do iPhone.
-function parseVCF(texto) {
-  const contatos = [];
-  const blocos = String(texto || "").split(/BEGIN:VCARD/i).slice(1);
-  for (const bloco of blocos) {
-    const linhas = bloco.split(/\r\n|\n|\r/);
-    let nome = "";
-    let telefone = "";
-    for (const linha of linhas) {
-      if (!nome && /^FN[:;]/i.test(linha)) {
-        nome = linha.split(":").slice(1).join(":").trim();
-      } else if (!telefone && /^TEL[:;]/i.test(linha)) {
-        telefone = linha
-          .split(":")
-          .slice(1)
-          .join(":")
-          .trim()
-          .replace(/[^\d+]/g, "");
-      }
-    }
-    if (nome && telefone) contatos.push({ nome, telefone });
-  }
-  return contatos;
 }
 
 // Lê um arquivo (ex.: PDF) como base64 puro, sem redimensionar — só faz sentido pra imagem.
@@ -2506,19 +2483,16 @@ function Contatos() {
   async function confirmarImportacao() {
     if (!importados) return;
     setImportando(true);
-    let ok = 0;
-    for (const c of importados.novos) {
-      try {
-        const novo = await criarContato({ nome: c.nome, telefone: c.telefone, conta: contaImportacao });
-        setContatos((lista) => [...lista, novo].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")));
-        ok++;
-      } catch {
-        /* pula esse e segue os outros */
-      }
+    try {
+      const { importados: ok } = await importarContatos(importados.novos, contaImportacao);
+      await recarregar();
+      setImportados(null);
+      alert(`${ok} contato${ok === 1 ? "" : "s"} importado${ok === 1 ? "" : "s"} com sucesso.`);
+    } catch {
+      alert("Não consegui importar agora. Nenhum contato foi salvo — tente de novo.");
+    } finally {
+      setImportando(false);
     }
-    setImportando(false);
-    setImportados(null);
-    alert(`${ok} contato${ok === 1 ? "" : "s"} importado${ok === 1 ? "" : "s"} com sucesso.`);
   }
 
   return (
@@ -2554,7 +2528,7 @@ function Contatos() {
       <input
         ref={arquivoVcfRef}
         type="file"
-        accept=".vcf,text/vcard,text/x-vcard"
+        accept=".vcf,text/vcard,text/x-vcard,text/directory"
         style={{ display: "none" }}
         onChange={selecionarArquivoVcf}
       />

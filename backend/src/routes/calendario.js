@@ -3,6 +3,9 @@ import { Router } from "express";
 import { appleAtivo } from "../appleCalendar.js";
 import { googleAtivo, googleConectado, urlAutorizacao, concluirAutorizacao } from "../googleCalendar.js";
 
+import { sincronizarPendentes } from "../calendarioSync.js";
+import { isoDeHoje } from "../tarefasAgendadas.js";
+
 const router = Router();
 
 router.get("/status", (req, res) => {
@@ -24,6 +27,7 @@ router.get("/google/callback", async (req, res) => {
   }
   try {
     await concluirAutorizacao(code);
+    sincronizarPendentes(isoDeHoje());
     res.send(paginaResultado("Google Calendar conectado! 🎉", "Pode fechar esta janela e voltar para a Bella."));
   } catch (erro) {
     res.status(500).send(paginaResultado("Não consegui conectar.", erro.message));

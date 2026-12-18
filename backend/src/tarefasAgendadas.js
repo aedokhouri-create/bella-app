@@ -8,6 +8,7 @@ import { enviarEmail } from "./email.js";
 import { enviarPush, pushAtivo } from "./push.js";
 import { listarTarefas, listarContas, avancarTarefasRecorrentes, apagarTarefasConcluidasAntigas } from "./db.js";
 import { listarCirurgiasDoDia } from "./cmot.js";
+import { sincronizarPendentes } from "./calendarioSync.js";
 import { gerarCopiaDoBanco, apagarCopia, backupParaNuvem, nuvemAtiva } from "./backupBanco.js";
 
 const DATA_DIR = process.env.DATA_DIR || "./data";
@@ -38,7 +39,7 @@ async function rodarBackupSemanal() {
   }
 }
 
-function isoDeHoje() {
+export function isoDeHoje() {
   const agora = new Date();
   const partes = new Intl.DateTimeFormat("en-CA", { timeZone: FUSO }).formatToParts(agora);
   const mapa = Object.fromEntries(partes.map((p) => [p.type, p.value]));
@@ -123,6 +124,7 @@ export function iniciarTarefasAgendadas() {
   function manutencaoDiaria() {
     avancarTarefasRecorrentes(isoDeHoje());
     apagarTarefasConcluidasAntigas(isoDeHoje());
+    sincronizarPendentes(isoDeHoje());
   }
   manutencaoDiaria();
   cron.schedule("5 0 * * *", manutencaoDiaria, { timezone: FUSO });

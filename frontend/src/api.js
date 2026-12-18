@@ -94,6 +94,13 @@ export const criarContato = (contato) =>
     body: JSON.stringify(contato),
   }).then(json);
 
+export const importarContatos = (contatos, conta) =>
+  fetch("/api/contatos/importar", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ contatos, conta }),
+  }).then(json);
+
 export const apagarContato = (id) => fetch(`/api/contatos/${id}`, { method: "DELETE" }).then(json);
 
 /* ---------------- Contas a pagar ---------------- */

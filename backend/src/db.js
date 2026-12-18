@@ -346,6 +346,21 @@ export function criarContato({ nome, telefone, conta }) {
     .run(nome, String(telefone).replace(/\D/g, ""), conta);
   return db.prepare("SELECT * FROM contatos WHERE id = ?").get(info.lastInsertRowid);
 }
+// Importação em lote: salva tudo ou nada, pulando números que já existem.
+export const importarContatos = db.transaction((lista, conta) => {
+  const existentes = new Set(listarContatos().map((c) => c.telefone));
+  const inserir = db.prepare("INSERT INTO contatos (nome, telefone, conta) VALUES (?, ?, ?)");
+  let importados = 0;
+  for (const c of lista) {
+    const nome = String(c?.nome || "").trim();
+    const telefone = String(c?.telefone || "").replace(/\D/g, "");
+    if (!nome || !telefone || existentes.has(telefone)) continue;
+    inserir.run(nome, telefone, conta);
+    existentes.add(telefone);
+    importados++;
+  }
+  return importados;
+});
 export function apagarContato(id) {
   db.prepare("DELETE FROM contatos WHERE id = ?").run(id);
 }

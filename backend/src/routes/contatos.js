@@ -1,6 +1,6 @@
 // Rotas de contatos (para o recurso de enviar mensagem no WhatsApp).
 import { Router } from "express";
-import { listarContatos, criarContato, apagarContato } from "../db.js";
+import { listarContatos, criarContato, importarContatos, apagarContato } from "../db.js";
 
 const router = Router();
 
@@ -18,6 +18,15 @@ router.post("/", (req, res) => {
     return res.status(400).json({ erro: "A conta precisa ser 'pessoal' ou 'profissional'." });
   }
   res.status(201).json(criarContato({ nome: nome.trim(), telefone, conta }));
+});
+
+router.post("/importar", (req, res) => {
+  const { contatos, conta } = req.body || {};
+  if (!Array.isArray(contatos)) return res.status(400).json({ erro: "Lista de contatos inválida." });
+  if (conta !== "pessoal" && conta !== "profissional") {
+    return res.status(400).json({ erro: "A conta precisa ser 'pessoal' ou 'profissional'." });
+  }
+  res.status(201).json({ importados: importarContatos(contatos, conta) });
 });
 
 router.delete("/:id", (req, res) => {
