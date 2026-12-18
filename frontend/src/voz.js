@@ -99,3 +99,12 @@ export async function falar(texto, aoTerminar, escolhida = vozEscolhida()) {
   u.onerror = fim;
   window.speechSynthesis.speak(u);
 }
+
+// Tocar na foto dela: cumprimenta pelo nome (o iPhone só libera som depois de um toque).
+export function cumprimentar() {
+  const h = new Date().getHours();
+  const ola = h < 5 || h >= 18 ? "Boa noite" : h < 12 ? "Bom dia" : "Boa tarde";
+  const restos = ["Que bom te ver! O que vamos resolver hoje?", "Tudo certo por aí? Me conta, no que eu te ajudo?", "Estou por aqui. É só falar!"];
+  liberarSom();
+  falar(`${ola}, Dr. Aedo Khouri! ${restos[Math.floor(Math.random() * restos.length)]}`);
+}

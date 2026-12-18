@@ -1,7 +1,7 @@
 // Conversa com a Bella: texto, ditado, fotos e PDFs juntos, e os documentos prontos.
 import { useEffect, useRef, useState } from "react";
 import { enviarMensagem, buscarResposta } from "./api.js";
-import { falar, pararFala, aoMudarFala, liberarSom } from "./voz.js";
+import { cumprimentar, falar, pararFala, aoMudarFala, liberarSom } from "./voz.js";
 import { prepararAnexo } from "./fotos.js";
 import { abrirArquivo } from "./Relatorios.jsx";
 import { isoDe, formatarData } from "./App.jsx";
@@ -223,16 +223,6 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
     if (!ligar) pararDitado();
   }
 
-  // Tocar na foto dela: cumprimenta pelo nome (o iPhone só libera som depois de um toque).
-  function cumprimentar() {
-    if (falando) return pararFala();
-    const h = new Date().getHours();
-    const ola = h < 5 || h >= 18 ? "Boa noite" : h < 12 ? "Bom dia" : "Boa tarde";
-    const restos = ["Que bom te ver! O que vamos resolver hoje?", "Tudo certo por aí? Me conta, no que eu te ajudo?", "Estou por aqui. É só falar!"];
-    liberarSom();
-    falar(`${ola}, Dr. Aedo Khouri! ${restos[Math.floor(Math.random() * restos.length)]}`);
-  }
-
   const comecar = (frase) => {
     setTexto(frase);
     textoRef.current?.focus();
@@ -241,6 +231,7 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
   return (
     <div
       className="conversa"
+      data-ocupado={ocupado || ouvindo || maosLivres || preparando > 0 || anexos.length > 0 || undefined}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -250,7 +241,7 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
       <div className="mensagens">
         {mensagens.length === 0 && (
           <div className="tela-inicio">
-            <button type="button" className={"capa " + estado} onClick={cumprimentar} aria-label="Ouvir a Bella">
+            <button type="button" className={"capa " + estado} onClick={() => (falando ? pararFala() : cumprimentar())} aria-label="Ouvir a Bella">
               <BellaViva visual={visual} falando={falando} />
             </button>
             <div className="inicio-texto">

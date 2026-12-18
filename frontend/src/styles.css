@@ -138,7 +138,7 @@ input::placeholder, textarea::placeholder { color: var(--cinza); opacity: 1; }
   display: flex; align-items: center; justify-content: space-between;
   padding: 8px 12px 8px 16px; padding-top: max(8px, env(safe-area-inset-top));
 }
-.marca { display: flex; align-items: center; gap: 10px; }
+.marca { display: flex; align-items: center; gap: 10px; padding: 0; border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
 .marca .bolha-foto { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; object-position: center 15%; }
 .marca strong { font-size: 18px; }
 .topo-acoes { display: flex; }

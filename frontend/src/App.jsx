@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CHAVE_VOZ_ESCOLHIDA, falar, liberarSom, pararFala, vozEscolhida } from "./voz.js";
+import { CHAVE_VOZ_ESCOLHIDA, cumprimentar, falar, liberarSom, pararFala, vozEscolhida } from "./voz.js";
 import Conversa from "./Conversa.jsx";
 import { APP_NAME } from "./config.js";
 import { visualDoDia } from "./visual.js";
@@ -146,10 +146,19 @@ export default function App() {
   return (
     <div className={"app" + (aba === "conversa" && estadoBella === "inicio" ? " na-capa" : "")}>
       <header className="topo">
-        <div className="marca">
+        <button
+          type="button"
+          className="marca"
+          aria-label={estadoBella === "falando" ? "Parar a Bella" : "Ouvir a Bella"}
+          onClick={() => {
+            if (estadoBella === "falando") return pararFala();
+            setAba("conversa");
+            cumprimentar();
+          }}
+        >
           <img className={"bolha-foto " + estadoBella} src={visualDoDia().rosto} alt="" />
           <strong>{APP_NAME}</strong>
-        </div>
+        </button>
         {aba === "conversa" && visualDoDia().video && estadoBella !== "inicio" && (
           <div className={"presenca" + (estadoBella === "falando" ? " aberta" : "")} aria-hidden="true">
             <BellaViva visual={visualDoDia()} falando={estadoBella === "falando"} />

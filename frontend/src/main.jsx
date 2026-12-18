@@ -2,7 +2,10 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
 import Entrada from "./Entrada.jsx";
+import { manterAtualizado } from "./atualizar.js";
 import "./styles.css";
+
+manterAtualizado();
 
 // Qualquer resposta dizendo que a sessão acabou leva de volta à tela de entrada.
 const fetchOriginal = window.fetch.bind(window);
