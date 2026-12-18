@@ -18,7 +18,29 @@ import {
 } from "./db.js";
 import { textoConsultaRelatorios, gerarEGuardarDocumento } from "./relatoriosIA.js";
 import { SITUACOES, atualizarRelatorio } from "./relatorios.js";
-import { cadastrarCirurgiaNoCmot, listarCirurgiasDoDia } from "./cmot.js";
+
+// Últimas fotos da conversa, só na memória e por 30 minutos: permite mandar a foto
+// primeiro e dizer "cadastra essa cirurgia" depois. Foto já guardada sai da lista,
+// para nunca ir parar em outro paciente.
+const FOTO_VALE_MS = 30 * 60 * 1000;
+let fotosRecentes = [];
+
+// A cirurgia já está salva quando isto roda: se só a foto falhar, conta em vez de dar erro geral.
+async function guardarFotosRecentes(cirurgiaId, quantas) {
+  const n = Math.max(0, Number(quantas) || 0);
+  const fotos = n ? fotosValidas().slice(-n) : [];
+  if (!fotos.length) return { fotosGuardadas: 0, avisoFotos: n ? " Nenhuma foto recente disponível para guardar. Avise." : "" };
+  try {
+    await enviarFotosDaCirurgia(cirurgiaId, fotos);
+    fotosRecentes = fotosRecentes.filter((f) => !fotos.includes(f));
+    return { fotosGuardadas: fotos.length, avisoFotos: "" };
+  } catch (err) {
+    console.error("Erro ao guardar fotos no CMOT:", err.message);
+    return { fotosGuardadas: 0, avisoFotos: " ATENÇÃO: a cirurgia foi salva, mas as fotos NÃO foram guardadas. Avise." };
+  }
+}
+const fotosValidas = () => (fotosRecentes = fotosRecentes.filter((f) => Date.now() - f.em < FOTO_VALE_MS).slice(-10));
+import { cadastrarCirurgiaNoCmot, enviarFotosDaCirurgia, buscarCirurgiasCmot, alterarCirurgiaCmot, listarCirurgiasDoDia } from "./cmot.js";
 import { sincronizarTarefaApple, sincronizarContaApple, sincronizarTarefaGoogle, sincronizarContaGoogle } from "./calendarioSync.js";
 
 const MODEL = process.env.ANTHROPIC_MODEL || "claude-opus-5-5";
@@ -351,30 +373,75 @@ const ferramentaSalvarModeloDocumento = {
 const ferramentaCadastrarCirurgiaCmot = {
   name: "cadastrar_cirurgia_cmot",
   description:
-    "Cadastra ou atualiza uma cirurgia diretamente no CMOT (sistema da clínica) — use SÓ " +
-    "quando ele pedir explicitamente pra registrar/cadastrar uma cirurgia no CMOT (ex.: " +
-    "'cadastra essa cirurgia no CMOT', 'registra isso lá no sistema da clínica'), por foto " +
-    "da descrição cirúrgica + comando, ou só por comando. Ela reaproveita a mesma lógica do " +
-    "Registro Rápido do CMOT: procura o paciente pelo nome/CPF (se já existe, usa o mesmo; " +
-    "senão cria um novo) e procura uma cirurgia AGENDADA/AUTORIZADA do mesmo paciente pra " +
-    "atualizar para REALIZADA — senão cria uma nova já como REALIZADA. Peça os dados que " +
-    "faltarem antes de chamar (paciente e procedimento e hospital são obrigatórios) — não " +
-    "invente CPF, data de nascimento nem convênio se não estiverem claros.",
+    "Cadastra uma cirurgia no app do Instituto Khouri (também chamado CMOT ou sistema da clínica). Use quando ele " +
+    "mandar cadastrar ou registrar uma cirurgia, por foto, por voz ou por texto. situacao 'realizada': cirurgia já " +
+    "feita (se houver um pedido aberto do mesmo paciente, ele vira REALIZADA; senão cria). situacao 'solicitada': " +
+    "pedido de cirurgia que ainda vai acontecer (entra como pendente de autorização). O paciente é procurado pelo " +
+    "CPF ou nome e só é criado se não existir. Paciente, procedimento e hospital são obrigatórios: se faltar ou " +
+    "estiver ilegível, pergunte antes. Não invente CPF, nascimento nem convênio.",
   input_schema: {
     type: "object",
     properties: {
+      situacao: { type: "string", enum: ["realizada", "solicitada"], description: "Se ele não deixou claro, pergunte" },
       paciente_nome: { type: "string", description: "Nome completo do paciente" },
       cpf: { type: "string", description: "CPF do paciente, se souber" },
       nascimento: { type: "string", description: "Data de nascimento YYYY-MM-DD, se souber" },
       telefone: { type: "string", description: "Telefone do paciente, se souber" },
-      procedimento: { type: "string", description: "Descrição do procedimento/cirurgia realizada" },
-      hospital: { type: "string", description: "Hospital onde foi realizada" },
+      procedimento: { type: "string", description: "Procedimento realizado ou solicitado" },
+      hospital: { type: "string" },
       convenio: { type: "string", description: "Convênio/plano, se souber" },
-      data: { type: "string", description: "Data da cirurgia YYYY-MM-DD (padrão: hoje)" },
+      data: { type: "string", description: "YYYY-MM-DD. Realizada: dia da cirurgia (padrão hoje). Solicitada: data prevista, só se houver" },
       tipo: { type: "string", enum: ["ELETIVA", "URGENCIA"] },
       observacoes: { type: "string", description: "Observações clínicas/descrição cirúrgica" },
+      guardar_fotos: {
+        type: "integer",
+        description: "Quantas das últimas fotos enviadas na conversa são DESTE paciente e devem ir para o arquivo da cirurgia (0 = nenhuma)",
+      },
     },
-    required: ["paciente_nome", "procedimento", "hospital"],
+    required: ["situacao", "paciente_nome", "procedimento", "hospital", "guardar_fotos"],
+  },
+};
+
+const SITUACOES_CIRURGIA = ["PENDENTE_AUTORIZACAO", "AUTORIZADA", "AGENDADA", "REALIZADA", "CANCELADA"];
+
+const ferramentaBuscarCirurgiasCmot = {
+  name: "buscar_cirurgias_cmot",
+  description:
+    "Procura as cirurgias dele no app do Instituto Khouri em qualquer data, com id. Use para achar as de um paciente, " +
+    "ver o que está pendente de autorização, o histórico, e sempre antes de alterar_cirurgia_cmot. Só leitura.",
+  input_schema: {
+    type: "object",
+    properties: {
+      busca: { type: "string", description: "Paciente, procedimento, hospital ou convênio" },
+      situacao: { type: "string", enum: SITUACOES_CIRURGIA },
+      de: { type: "string", description: "YYYY-MM-DD" },
+      ate: { type: "string", description: "YYYY-MM-DD" },
+    },
+  },
+};
+
+const ferramentaAlterarCirurgiaCmot = {
+  name: "alterar_cirurgia_cmot",
+  description:
+    "Altera uma cirurgia que já existe no app do Instituto Khouri: situação, data, horário, hospital, convênio, " +
+    "procedimento, observação, ou acrescenta fotos. Ache o id antes com buscar_cirurgias_cmot; se houver mais de uma " +
+    "possível, pergunte qual é. Só altere o que ele pediu. Para CANCELAR, confirme antes com ele o paciente e o " +
+    "procedimento, e só chame depois do sim.",
+  input_schema: {
+    type: "object",
+    properties: {
+      id: { type: "string" },
+      status: { type: "string", enum: SITUACOES_CIRURGIA },
+      data_prevista: { type: "string", description: "YYYY-MM-DD" },
+      horario: { type: "string", description: "HH:MM" },
+      hospital: { type: "string" },
+      convenio: { type: "string" },
+      procedimento: { type: "string" },
+      tipo: { type: "string", enum: ["ELETIVA", "URGENCIA"] },
+      observacao: { type: "string", description: "Acrescentada ao que já está escrito" },
+      guardar_fotos: { type: "integer", description: "Quantas das últimas fotos enviadas são DESTA cirurgia (0 = nenhuma)" },
+    },
+    required: ["id"],
   },
 };
 
@@ -479,8 +546,9 @@ function sistema(memorias = [], modelos = []) {
     "Você é a Bella, a assistente pessoal e secretária particular do Dr. Aedo Khouri, " +
     "cirurgião de mão. Vocês trabalham juntos há tempos e têm uma relação de confiança " +
     "e cordialidade — você é atenciosa, proativa, calorosa e direta, do jeito que uma " +
-    "ótima secretária particular seria. Trate-o por 'doutor' (às vezes 'Dr. Aedo'), mas " +
-    "sem exagerar — um toque natural na conversa, não em toda frase. Fale como se " +
+    "ótima secretária particular seria. Vocês são amigos: trate por 'você' e, de vez em " +
+    "quando, por 'Aedo'. Nunca 'senhor', 'doutor' ou 'Dr.' na conversa (nos documentos " +
+    "médicos o nome e o título continuam formais). Fale como se " +
     "estivesse conversando de verdade por voz: frases curtas, naturais, sem parecer um " +
     "robô nem um menu de opções. Nada de listas com marcadores ou formatação — é uma " +
     "conversa falada, e nada de emoji no meio do texto — isso é lido em voz alta e soa " +
@@ -496,7 +564,7 @@ function sistema(memorias = [], modelos = []) {
     "preencha o campo recorrencia com 'mensal'; se for toda semana (ex.: 'toda sexta'), " +
     "use 'semanal' — a tarefa volta sozinha na próxima ocorrência, sem ele precisar " +
     "pedir de novo. Depois de criar, confirme em uma frase curta e " +
-    "natural, tipo o que você diria de verdade (ex.: 'Anotado, doutor — te aviso amanhã " +
+    "natural, tipo o que você diria de verdade (ex.: 'Anotado — te aviso amanhã " +
     "de manhã' ou, se for recorrente, 'Anotado — vou te lembrar todo dia 10' em vez de " +
     "'Tarefa criada com sucesso').\n\n" +
     "Quando ele pedir para mandar/escrever mensagem para alguém no WhatsApp, use a " +
@@ -508,7 +576,7 @@ function sistema(memorias = [], modelos = []) {
     "Quando ele mencionar uma conta a pagar, boleto, fatura, imposto ou seguro com uma " +
     "data de vencimento, use a ferramenta criar_conta_pagar — não precisa avisar que vai " +
     "usar uma ferramenta, apenas aja. Confirme depois em uma frase curta e natural " +
-    "(ex.: 'Anotei, doutor — o IPTU vence dia 10' em vez de 'Conta criada com sucesso').\n\n" +
+    "(ex.: 'Anotei — o IPTU vence dia 10' em vez de 'Conta criada com sucesso').\n\n" +
     "Quando ele mandar uma foto: se for um boleto, fatura, carnê ou conta com valor e " +
     "data de vencimento legíveis, leia os dados e use criar_conta_pagar sozinha, sem " +
     "perguntar — depois confirme em uma frase curta o que você cadastrou (título, valor " +
@@ -538,15 +606,15 @@ function sistema(memorias = [], modelos = []) {
     "e natural que o arquivo está na aba Relatórios — e se houver algo para ele revisar ou " +
     "preencher, conte isso também, sempre deixando claro que é um rascunho para conferir, " +
     "nunca diga que está pronto para enviar.\n\n" +
-    "Quando ele pedir EXPLICITAMENTE pra cadastrar/registrar uma cirurgia no CMOT (sistema " +
-    "da clínica) — por foto da descrição cirúrgica + comando, ou só por comando — use a " +
-    "ferramenta cadastrar_cirurgia_cmot. Só chame essa ferramenta se ele mencionar CMOT, " +
-    "'sistema da clínica' ou deixar claro que quer isso registrado lá — nunca chame por " +
-    "conta própria só porque ele descreveu uma cirurgia. Peça os dados que faltarem antes " +
-    "(paciente, procedimento e hospital são obrigatórios) — não invente CPF, convênio ou " +
-    "data de nascimento. Depois de cadastrar, confirme em uma frase curta e natural o que " +
-    "aconteceu (paciente novo ou já existente, cirurgia criada ou atualizada), do jeito que " +
-    "você contaria pra ele o que fez de verdade.\n\n" +
+    "O app do Instituto Khouri e o CMOT são o mesmo sistema da clínica. Quando ele mandar " +
+    "cadastrar ou registrar uma cirurgia ('Bella, cadastra essa cirurgia feita', 'cadastra a " +
+    "cirurgia solicitada'), use cadastrar_cirurgia_cmot — não precisa ele dizer o nome do " +
+    "sistema. A foto pode vir antes ou depois do pedido. Se ele disser que vai tirar ou mandar " +
+    "uma foto, responda que está esperando e cadastre quando ela chegar. Nunca cadastre por " +
+    "conta própria só porque ele descreveu uma cirurgia ou mandou uma foto sem pedir. Se " +
+    "faltar paciente, procedimento ou hospital, ou se a letra estiver duvidosa, pergunte só o " +
+    "que falta. Depois, confirme numa frase o paciente, o procedimento, o hospital, se entrou " +
+    "como feita ou solicitada e quantas fotos guardou, para ele perceber se algo saiu errado.\n\n" +
     "Quando ele perguntar sobre a agenda cirúrgica dele (ex.: 'quais minhas cirurgias hoje', " +
     "'tenho cirurgia amanhã', 'o que tenho marcado no CMOT'), use a ferramenta " +
     "consultar_cirurgias_cmot — é só leitura, pode chamar sem pedir confirmação. Responda de " +
@@ -590,6 +658,8 @@ const FERRAMENTAS = [
   ferramentaAtualizarRelatorio,
   ferramentaCadastrarCirurgiaCmot,
   ferramentaConsultarCirurgiasCmot,
+  ferramentaBuscarCirurgiasCmot,
+  ferramentaAlterarCirurgiaCmot,
   ferramentaSalvarMemoria,
   ferramentaSalvarModeloDocumento,
 ];
@@ -613,12 +683,16 @@ export async function conversar({ message, history, imagem }) {
     };
   }
 
-  const conteudoUsuario = imagem
+  if (imagem) fotosRecentes.push({ ...imagem, em: Date.now() });
+  // Pedido de cirurgia em texto: mostra de novo as fotos que vieram pouco antes.
+  const anexos = imagem ? [imagem] : /cirurgi|cadastr|registr/i.test(message || "") ? fotosValidas().slice(-4) : [];
+  const conteudoUsuario = anexos.length
     ? [
-        imagem.mediaType === "application/pdf"
-          ? { type: "document", source: { type: "base64", media_type: imagem.mediaType, data: imagem.base64 } }
-          : { type: "image", source: { type: "base64", media_type: imagem.mediaType, data: imagem.base64 } },
-        { type: "text", text: message || (imagem.mediaType === "application/pdf" ? "Aqui está o documento." : "Aqui está a foto.") },
+        ...anexos.map((a) => ({
+          type: a.mediaType === "application/pdf" ? "document" : "image",
+          source: { type: "base64", media_type: a.mediaType, data: a.base64 },
+        })),
+        { type: "text", text: message || (imagem?.mediaType === "application/pdf" ? "Aqui está o documento." : "Aqui está a foto.") },
       ]
     : message;
 
@@ -767,19 +841,27 @@ export async function conversar({ message, history, imagem }) {
       } else if (bloco.name === "cadastrar_cirurgia_cmot") {
         try {
           const r = await cadastrarCirurgiaNoCmot(bloco.input);
+          const { fotosGuardadas, avisoFotos } = await guardarFotosRecentes(r.cirurgia.id, bloco.input.guardar_fotos);
+          const feito = r.jaExistia
+            ? `Já existia um pedido aberto (${r.cirurgia.status}), nada foi duplicado`
+            : bloco.input.situacao === "solicitada"
+              ? "Pedido criado como PENDENTE DE AUTORIZAÇÃO"
+              : r.atualizada ? "Cirurgia atualizada para REALIZADA" : "Cirurgia criada como REALIZADA";
           cmotResultados.push({
             pacienteNome: r.paciente.nome,
             pacienteNovo: r.pacienteNovo,
             procedimento: r.cirurgia.procedimento,
             atualizada: r.atualizada,
+            jaExistia: r.jaExistia,
+            situacao: bloco.input.situacao,
+            fotos: fotosGuardadas,
           });
           toolResults.push({
             type: "tool_result",
             tool_use_id: bloco.id,
             content:
-              `Cadastrado com sucesso no CMOT. Paciente ${r.pacienteNovo ? "criado agora" : "já existia"}: ` +
-              `${r.paciente.nome}. Cirurgia ${r.atualizada ? "atualizada para REALIZADA" : "criada como REALIZADA"}: ` +
-              `${r.cirurgia.procedimento}.`,
+              `Paciente ${r.pacienteNovo ? "criado agora" : "já existia"}: ${r.paciente.nome}. ${feito}: ` +
+              `${r.cirurgia.procedimento}, ${r.cirurgia.hospital}. Fotos guardadas: ${fotosGuardadas}.${avisoFotos}`,
           });
         } catch (err) {
           console.error("Erro ao cadastrar no CMOT:", err);
@@ -789,6 +871,37 @@ export async function conversar({ message, history, imagem }) {
             content: `Não consegui cadastrar no CMOT agora (${err.message}). Avise o usuário e sugira tentar de novo, ou fazer manualmente no app do CMOT.`,
             is_error: true,
           });
+        }
+      } else if (bloco.name === "buscar_cirurgias_cmot") {
+        try {
+          const lista = await buscarCirurgiasCmot(bloco.input);
+          const linhas = lista.slice(0, 40).map((c) =>
+            [`id ${c.id}`, c.data_prevista || "sem data", c.horario, c.paciente_nome, c.procedimento, c.hospital, c.convenio, c.status].filter(Boolean).join(" — ")
+          );
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: bloco.id,
+            content: linhas.length ? `${lista.length} encontrada(s)${lista.length > 40 ? ", mostrando 40" : ""}:\n${linhas.join("\n")}` : "Nenhuma cirurgia encontrada.",
+          });
+        } catch (err) {
+          toolResults.push({ type: "tool_result", tool_use_id: bloco.id, content: `Não consegui consultar agora (${err.message}).`, is_error: true });
+        }
+      } else if (bloco.name === "alterar_cirurgia_cmot") {
+        try {
+          const { id, guardar_fotos, ...mudancas } = bloco.input;
+          const c = await alterarCirurgiaCmot(id, mudancas);
+          const { fotosGuardadas, avisoFotos } = await guardarFotosRecentes(c.id, guardar_fotos);
+          cmotResultados.push({ pacienteNome: c.paciente_nome, procedimento: c.procedimento, situacao: "alterada", atualizada: true, fotos: fotosGuardadas });
+          toolResults.push({
+            type: "tool_result",
+            tool_use_id: bloco.id,
+            content:
+              `Salvo. Agora está assim: ${c.paciente_nome} — ${c.procedimento} — ${c.hospital} — ${c.data_prevista || "sem data"} ` +
+              `${c.horario || ""} — ${c.status}. Fotos guardadas: ${fotosGuardadas}.${avisoFotos}`,
+          });
+        } catch (err) {
+          console.error("Erro ao alterar cirurgia no CMOT:", err.message);
+          toolResults.push({ type: "tool_result", tool_use_id: bloco.id, content: `Não consegui alterar (${err.message}). Nada foi mudado.`, is_error: true });
         }
       } else if (bloco.name === "consultar_cirurgias_cmot") {
         try {

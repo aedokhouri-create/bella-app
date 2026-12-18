@@ -78,7 +78,7 @@ async function rodarLembreteDiario() {
 
   if (!tarefas.length && !contas.length && !cirurgias.length && !contasJatai.length) return; // nada pra avisar hoje
 
-  const linhas = [`Bom dia, doutor! Resumo de ${hoje.split("-").reverse().join("/")}:`, ""];
+  const linhas = [`Bom dia, Aedo! Resumo de ${hoje.split("-").reverse().join("/")}:`, ""];
   if (cirurgias.length) {
     linhas.push("Cirurgias de hoje (CMOT):");
     for (const c of cirurgias) {

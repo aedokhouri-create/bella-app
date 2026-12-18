@@ -38,7 +38,8 @@ async function cmotFetch(caminho, opcoes = {}) {
     fetch(`${CMOT_URL}/api${caminho}`, {
       ...opcoes,
       headers: {
-        ...(opcoes.body ? { "Content-Type": "application/json" } : {}),
+        // Foto vai como formulário, e aí o próprio fetch define o cabeçalho.
+        ...(opcoes.body && !(opcoes.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
         Authorization: `Bearer ${tokenCache}`,
         ...opcoes.headers,
       },
@@ -119,7 +120,9 @@ async function buscarOuCriarPaciente({ nome, cpf, nascimento, telefone, email })
   const nomeIA = semAcento(nome);
   const palavrasIA = nomeIA.split(" ").filter((w) => w.length > 2);
   const existente = pacientes.find((p) => {
-    if (cpf && p.cpf && p.cpf.replace(/\D/g, "") === String(cpf).replace(/\D/g, "")) return true;
+    const [cpfA, cpfB] = [cpf, p.cpf].map((v) => String(v || "").replace(/\D/g, ""));
+    // CPF completo nos dois: ele decide sozinho. Nome parecido com CPF diferente é outra pessoa.
+    if (cpfA.length === 11 && cpfB.length === 11) return cpfA === cpfB;
     const reg = semAcento(p.nome);
     if (!reg || !nomeIA) return false; // nunca casar por substring vazia
     if (reg === nomeIA || reg.includes(nomeIA) || nomeIA.includes(reg)) return true;
@@ -135,6 +138,46 @@ async function buscarOuCriarPaciente({ nome, cpf, nascimento, telefone, email })
   return { paciente: novo, novo: true };
 }
 
+const hojeBahia = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bahia" }).format(new Date());
+
+// Cirurgia SOLICITADA: entra como pendente de autorização. Se já houver um pedido
+// aberto do mesmo paciente com procedimento parecido, devolve esse, sem mudar nada.
+async function registrarPedido({ pacienteId, medicoId, procedimento, hospital, convenio, data, tipo, observacoes }) {
+  const aberta = (await cmotFetch("/cirurgias")).find(
+    (c) =>
+      c.paciente_id === pacienteId &&
+      ["PENDENTE_AUTORIZACAO", "AUTORIZADA", "AGENDADA"].includes(c.status) &&
+      procedimentosParecidos(c.procedimento, procedimento)
+  );
+  if (aberta) return { cirurgia: aberta, jaExistia: true };
+  const cirurgia = await cmotFetch("/cirurgias", {
+    method: "POST",
+    body: JSON.stringify({
+      paciente_id: pacienteId,
+      medico_id: medicoId,
+      procedimento,
+      hospital,
+      convenio: convenio || null,
+      data_prevista: data || null,
+      status: "PENDENTE_AUTORIZACAO",
+      tipo: tipo || "ELETIVA",
+      observacoes: observacoes || null,
+    }),
+  });
+  return { cirurgia, atualizada: false };
+}
+
+// Guarda fotos no arquivo fotográfico da cirurgia. fotos: [{ base64, mediaType }]
+export async function enviarFotosDaCirurgia(cirurgiaId, fotos) {
+  const form = new FormData();
+  fotos.forEach((f, i) => {
+    const ext = { "application/pdf": "pdf", "image/png": "png", "image/webp": "webp" }[f.mediaType] || "jpg";
+    form.append("midia", new Blob([Buffer.from(f.base64, "base64")], { type: f.mediaType }), `bella-${i + 1}.${ext}`);
+  });
+  form.append("legenda", "Enviada pela Bella");
+  await cmotFetch(`/cirurgias/${cirurgiaId}/midia`, { method: "POST", body: form });
+}
+
 // Procura o pedido aberto (ou a cirurgia já realizada no mesmo dia) do paciente com
 // procedimento parecido, para atualizar para REALIZADA; senão cria nova.
 async function registrarCirurgia({
@@ -147,7 +190,7 @@ async function registrarCirurgia({
   tipo,
   observacoes,
 }) {
-  const hoje = new Date().toISOString().split("T")[0];
+  const hoje = hojeBahia();
   const alvo = String(data || hoje).slice(0, 10);
   const cirurgias = await cmotFetch("/cirurgias");
   // Pedido aberto (pendente, autorizada ou agendada): a data planejada raramente é o
@@ -246,7 +289,8 @@ export async function cadastrarCirurgiaNoCmot(dados) {
     nascimento: dados.nascimento,
     telefone: dados.telefone,
   });
-  const { cirurgia, atualizada } = await registrarCirurgia({
+  const registrar = dados.situacao === "solicitada" ? registrarPedido : registrarCirurgia;
+  const { cirurgia, atualizada, jaExistia } = await registrar({
     pacienteId: paciente.id,
     medicoId,
     procedimento: dados.procedimento,
@@ -256,5 +300,32 @@ export async function cadastrarCirurgiaNoCmot(dados) {
     tipo: dados.tipo,
     observacoes: dados.observacoes,
   });
-  return { paciente, pacienteNovo, cirurgia, atualizada };
+  return { paciente, pacienteNovo, cirurgia, atualizada, jaExistia: !!jaExistia };
+}
+
+// Procura cirurgias de qualquer data por paciente, procedimento, hospital ou situação.
+export async function buscarCirurgiasCmot({ busca, situacao, de, ate }) {
+  const medicoId = await obterMedicoIdPadrao();
+  const termos = semAcento(busca).split(" ").filter(Boolean);
+  return (await cmotFetch("/cirurgias"))
+    .filter((c) => c.medico_id === medicoId)
+    .filter((c) => !situacao || c.status === situacao)
+    .filter((c) => (!de || (c.data_prevista && c.data_prevista >= de)) && (!ate || (c.data_prevista && c.data_prevista <= ate)))
+    .filter((c) => {
+      const texto = semAcento([c.paciente_nome, c.procedimento, c.hospital, c.convenio].join(" "));
+      return termos.every((t) => texto.includes(t));
+    })
+    .sort((a, b) => (b.data_prevista || "9999").localeCompare(a.data_prevista || "9999"));
+}
+
+// Muda só os campos pedidos. O app da clínica grava a ficha inteira, então lê a
+// atual antes, para não apagar o resto (inclusive o financeiro).
+const CAMPOS_EDITAVEIS = ["status", "data_prevista", "horario", "hospital", "convenio", "procedimento", "tipo"];
+export async function alterarCirurgiaCmot(id, mudancas) {
+  const atual = await cmotFetch(`/cirurgias/${encodeURIComponent(id)}`);
+  if (atual.medico_id !== (await obterMedicoIdPadrao())) throw new Error("Essa cirurgia é de outro médico.");
+  const nova = { ...atual };
+  for (const c of CAMPOS_EDITAVEIS) if (mudancas[c]) nova[c] = mudancas[c];
+  if (mudancas.observacao) nova.observacoes = [atual.observacoes, mudancas.observacao].filter(Boolean).join("\n\n");
+  return cmotFetch(`/cirurgias/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(nova) });
 }

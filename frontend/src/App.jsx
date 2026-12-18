@@ -590,7 +590,7 @@ function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedido, irPara, tare
       <div className="mensagens">
         {mensagens.length === 0 && (
           <div className="inicio">
-            <h1>Oi, doutor. Este é o seu dia</h1>
+            <h1>Oi, Aedo. Este é o seu dia</h1>
             <MeuDia hoje={isoDe(new Date())} tarefas={tarefas} contas={contas} concluir={concluir} irPara={irPara} />
             <div className="sugestoes">
               <button type="button" onClick={() => irPara("relatorios")}>
@@ -652,8 +652,9 @@ function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedido, irPara, tare
             )}
             {m.cmot?.map((c, j) => (
               <div key={j} className="chip-tarefa chip-cmot">
-                🏥 CMOT: {c.pacienteNome} ({c.pacienteNovo ? "novo" : "já existia"}) —{" "}
-                {c.atualizada ? "atualizado" : "criado"}
+                Instituto Khouri: {c.pacienteNome}, {c.procedimento}.{" "}
+                {c.situacao === "alterada" ? "Cirurgia atualizada" : c.jaExistia ? "Pedido já existia" : c.situacao === "solicitada" ? "Pedido cadastrado" : "Cirurgia cadastrada como feita"}
+                {c.fotos > 0 && `, ${c.fotos} ${c.fotos === 1 ? "foto guardada" : "fotos guardadas"}`}
               </div>
             ))}
             {m.memorias?.map((mm) => (
@@ -1828,7 +1829,7 @@ function PainelVoz({ fechar }) {
   function testarNavegador(nome) {
     if (!("speechSynthesis" in window)) return;
     const voz = vozes.find((v) => v.name === nome);
-    const u = new SpeechSynthesisUtterance("Oi, doutor! Essa é a minha voz.");
+    const u = new SpeechSynthesisUtterance("Oi, Aedo! Essa é a minha voz.");
     u.lang = "pt-BR";
     if (voz) u.voice = voz;
     window.speechSynthesis.cancel();
@@ -1838,7 +1839,7 @@ function PainelVoz({ fechar }) {
   async function testarGoogle(id) {
     setTestando(id);
     try {
-      const { audioBase64 } = await sintetizarVoz("Oi, doutor! Essa é a minha voz.", id);
+      const { audioBase64 } = await sintetizarVoz("Oi, Aedo! Essa é a minha voz.", id);
       const audio = new Audio(`data:audio/mp3;base64,${audioBase64}`);
       audio.onended = () => setTestando("");
       audio.onerror = () => setTestando("");
