@@ -38,6 +38,8 @@ import {
   apagarModelo,
 } from "./api.js";
 import { parseVCF } from "./vcf.js";
+import Icone from "./Icone.jsx";
+import Relatorios, { ArquivoRelatorio } from "./Relatorios.jsx";
 
 const hojeChave = () => "nina_chat_" + new Date().toISOString().slice(0, 10);
 
@@ -163,7 +165,9 @@ const CATEGORIAS_COFRE = [
 ];
 
 export default function App() {
-  const [aba, setAba] = useState("conversa"); // conversa | tarefas | contatos | cofre
+  const [aba, setAba] = useState("conversa"); // conversa | tarefas | relatorios | contatos | cofre
+  const [menuAberto, setMenuAberto] = useState(false);
+  const [pedido, setPedido] = useState(null); // texto começado em outra aba para a Bella
   const [tarefas, setTarefas] = useState([]);
   const [contas, setContas] = useState([]);
   const [ttsOn, setTtsOn] = useState(true);
@@ -214,53 +218,65 @@ export default function App() {
     <div className="app">
       <header className="topo">
         <div className="marca">
-          <img className="bolha-foto" src={capaBella} alt={APP_NAME} />
-          <div>
-            <strong>{APP_NAME}</strong>
-            <small>seu assistente pessoal</small>
-          </div>
+          <img className="bolha-foto" src={capaBella} alt="" />
+          <strong>{APP_NAME}</strong>
         </div>
         <div className="topo-acoes">
-          <button className="backup-btn" onClick={() => setMemoriaAberta(true)} title="O que a Bella sabe / modelos de documento">
-            🧠
-          </button>
-          <button className="backup-btn" onClick={() => setVozAberto(true)} title="Escolher a voz da Bella">
-            🗣️
-          </button>
-          <button className="backup-btn" onClick={() => setBackupAberto(true)} title="Backup dos dados">
-            💾
-          </button>
           <button
-            className="backup-btn"
-            onClick={alternarTema}
-            title={
-              tema === "escuro"
-                ? "Tema: Escuro (toque pra mudar)"
-                : tema === "claro"
-                ? "Tema: Claro (toque pra mudar)"
-                : "Tema: Automático — segue o sistema (toque pra mudar)"
-            }
-          >
-            {tema === "escuro" ? "🌙" : tema === "claro" ? "☀️" : "🌗"}
-          </button>
-          <button
-            className={"audio " + (ttsOn ? "on" : "")}
+            className="icone-btn"
             onClick={() => {
               // Sempre interrompe uma fala em andamento na hora, além de alternar
               // se as próximas respostas devem falar sozinhas ou não.
               pararFala();
               setTtsOn((v) => !v);
             }}
-            title="Ligar/desligar a voz da assistente (toque pra parar de falar agora)"
+            aria-label={ttsOn ? "Desligar a voz da Bella" : "Ligar a voz da Bella"}
           >
-            {ttsOn ? "🔊" : "🔇"}
+            <Icone nome={ttsOn ? "som" : "mudo"} />
+          </button>
+          <button className="icone-btn" onClick={() => setMenuAberto(true)} aria-label="Abrir menu">
+            <Icone nome="menu" />
           </button>
         </div>
       </header>
 
+      {menuAberto && (
+        <div className="menu-fundo" onClick={() => setMenuAberto(false)}>
+          <div className="menu-topo">
+            <button onClick={() => setMemoriaAberta(true)}>O que a Bella sabe e modelos</button>
+            <button onClick={() => setVozAberto(true)}>Escolher a voz</button>
+            <button onClick={() => setBackupAberto(true)}>Backup, calendário e avisos</button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                alternarTema();
+              }}
+            >
+              Tema: {tema === "escuro" ? "escuro" : tema === "claro" ? "claro" : "automático"}
+            </button>
+            <button onClick={() => setSobreAberto(true)}>Sobre e ajuda</button>
+          </div>
+        </div>
+      )}
+
       <main className="conteudo">
-        {aba === "conversa" && (
-          <Conversa ttsOn={ttsOn} aposCriarTarefa={recarregarTarefas} aposCriarConta={recarregarContas} />
+        {/* Fica montada mesmo em outra aba: um relatório demora, e a resposta não pode se perder. */}
+        <div className="aba-conversa" hidden={aba !== "conversa"}>
+          <Conversa
+            ttsOn={ttsOn}
+            aposCriarTarefa={recarregarTarefas}
+            aposCriarConta={recarregarContas}
+            pedido={pedido}
+            irPara={setAba}
+          />
+        </div>
+        {aba === "relatorios" && (
+          <Relatorios
+            pedirBella={(texto) => {
+              setPedido({ texto });
+              setAba("conversa");
+            }}
+          />
         )}
         {aba === "tarefas" && (
           <Agenda
@@ -290,25 +306,28 @@ export default function App() {
       {sobreAberto && <PainelSobre fechar={() => setSobreAberto(false)} />}
 
       <nav className="abas">
-        <button className={aba === "conversa" ? "ativa" : ""} onClick={() => setAba("conversa")}>
-          💬 Conversa
-        </button>
-        <button className={aba === "tarefas" ? "ativa" : ""} onClick={() => setAba("tarefas")}>
-          📅 Agenda {(pendentes + contasPendentes) > 0 && <span className="badge">{pendentes + contasPendentes}</span>}
-        </button>
-        <button className={aba === "contatos" ? "ativa" : ""} onClick={() => setAba("contatos")}>
-          📇 Contatos
-        </button>
-        <button className={aba === "cofre" ? "ativa" : ""} onClick={() => setAba("cofre")}>
-          🔒 Cofre
-        </button>
+        {[
+          ["conversa", "Conversa"],
+          ["tarefas", "Agenda", pendentes + contasPendentes],
+          ["relatorios", "Relatórios"],
+          ["contatos", "Contatos"],
+          ["cofre", "Cofre"],
+        ].map(([id, nome, n]) => (
+          <button key={id} className={aba === id ? "ativa" : ""} onClick={() => setAba(id)} aria-current={aba === id ? "page" : undefined}>
+            <span className="aba-icone">
+              <Icone nome={id === "tarefas" ? "agenda" : id} tamanho={24} />
+              {n > 0 && <span className="badge">{n}</span>}
+            </span>
+            {nome}
+          </button>
+        ))}
       </nav>
     </div>
   );
 }
 
 /* ---------------- Conversa (chat + voz) ---------------- */
-function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta }) {
+function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedido, irPara }) {
   const [mensagens, setMensagens] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem(hojeChave())) || [];
@@ -325,6 +344,21 @@ function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta }) {
   const vozRef = useRef(null);
   const modoConversaRef = useRef(false);
   const fotoInputRef = useRef(null);
+  const textoRef = useRef(null);
+
+  useEffect(() => {
+    if (!pedido) return;
+    setTexto(pedido.texto);
+    textoRef.current?.focus();
+  }, [pedido]);
+
+  // A caixa cresce com o texto, até um limite.
+  useEffect(() => {
+    const c = textoRef.current;
+    if (!c) return;
+    c.style.height = "auto";
+    c.style.height = `${Math.min(c.scrollHeight, 180)}px`;
+  }, [texto]);
 
   useEffect(() => {
     localStorage.setItem(hojeChave(), JSON.stringify(mensagens));
@@ -538,28 +572,23 @@ function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta }) {
     <div className="conversa">
       <div className="mensagens">
         {mensagens.length === 0 && (
-          <div className="capa-bella">
-            <img src={capaBella} alt={APP_NAME} />
-            <div className="capa-balao">
-              <strong>Oi, doutor!</strong>
-              <span>Como posso ajudar hoje?</span>
+          <div className="inicio">
+            <img src={capaBella} alt="" />
+            <h1>Oi, doutor. Como posso ajudar?</h1>
+            <div className="sugestoes">
+              <button type="button" onClick={() => irPara("relatorios")}>
+                <Icone nome="relatorios" /> Fazer um relatório
+              </button>
+              <button type="button" onClick={() => fotoInputRef.current?.click()}>
+                <Icone nome="foto" /> Ler uma foto ou PDF
+              </button>
+              <button type="button" onClick={() => enviar("Quais são minhas cirurgias de hoje?")}>
+                <Icone nome="agenda" /> Minhas cirurgias de hoje
+              </button>
+              <button type="button" onClick={() => enviar("Quais relatórios estão para resolver?")}>
+                <Icone nome="conversa" /> Relatórios para resolver
+              </button>
             </div>
-          </div>
-        )}
-        {mensagens.length === 0 && (
-          <div className="vazio vazio-capa">
-            <p className="dica">
-              Toque no microfone e fale, ou digite. Ex.:
-              <br />
-              <em>"Lembra de ligar pro Fernando amanhã de manhã"</em>
-            </p>
-            <button
-              type="button"
-              className="btn-foto-inicial"
-              onClick={() => fotoInputRef.current?.click()}
-            >
-              📷 Tirar foto ou anexar
-            </button>
           </div>
         )}
         {mensagens.map((m, i) => (
@@ -568,7 +597,7 @@ function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta }) {
             <div className="txt">{m.text}</div>
             {m.role === "assistant" && m.text && (
               <button type="button" className="btn-ouvir" onClick={() => ouvirTexto(m.text)} title="Ouvir esta mensagem">
-                🔊 Ouvir
+                <Icone nome="som" tamanho={16} /> Ouvir
               </button>
             )}
             {m.tarefas?.map((t) => (
@@ -601,11 +630,15 @@ function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta }) {
                 📲 Abrir WhatsApp ({a.conta}) para {a.contato}
               </a>
             ))}
-            {m.documentos?.map((d) => (
-              <a key={d.id} className="btn-documento" href={d.url} download>
-                📄 Baixar "{d.titulo}" (.docx)
-              </a>
-            ))}
+            {m.documentos?.map((d) =>
+              d.url ? (
+                <a key={d.id} className="btn-documento" href={d.url} download>
+                  Baixar "{d.titulo}" (Word)
+                </a>
+              ) : (
+                <ArquivoRelatorio key={d.id} arquivo={d} />
+              )
+            )}
             {m.cmot?.map((c, j) => (
               <div key={j} className="chip-tarefa chip-cmot">
                 🏥 CMOT: {c.pacienteNome} ({c.pacienteNovo ? "novo" : "já existia"}) —{" "}
@@ -624,17 +657,9 @@ function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta }) {
             ))}
           </div>
         ))}
-        {ocupado && <div className="balao assistant"><div className="txt">…</div></div>}
+        {ocupado && <div className="pensando" role="status">Bella está trabalhando…</div>}
         <div ref={fimRef} />
       </div>
-
-      <button
-        type="button"
-        className={"modo-conversa " + (modoConversa ? "on" : "")}
-        onClick={alternarModoConversa}
-      >
-        {modoConversa ? "🎙️ Modo conversa ativado — toque para desligar" : "🎙️ Ativar modo conversa (mãos livres)"}
-      </button>
 
       <form
         className="barra"
@@ -643,34 +668,43 @@ function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta }) {
           enviar();
         }}
       >
-        <button
-          type="button"
-          className="camera"
-          onClick={() => fotoInputRef.current?.click()}
-          title="Tirar foto, escolher uma foto ou PDF salvo (ex.: recebido no WhatsApp) para a Bella ler"
-          disabled={ocupado}
-        >
-          📷
-        </button>
-        <input
-          ref={fotoInputRef}
-          type="file"
-          accept="image/*,.pdf"
-          style={{ display: "none" }}
-          onChange={enviarFoto}
-        />
-        <button type="button" className={"mic " + (ouvindo ? "gravando" : "")} onClick={toggleMic}>
-          {ouvindo ? "●" : "🎤"}
-        </button>
-        <input
+        <textarea
+          ref={textoRef}
+          rows={1}
           value={texto}
           onChange={(e) => setTexto(e.target.value)}
-          placeholder={ouvindo ? "Ouvindo…" : "Fale ou digite…"}
-          enterKeyHint="send"
+          onKeyDown={(e) => {
+            // No computador, Enter envia e Shift+Enter pula linha. No celular, o Enter pula linha.
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia("(pointer: fine)").matches) {
+              e.preventDefault();
+              enviar();
+            }
+          }}
+          placeholder={ouvindo ? "Ouvindo…" : "Fale ou escreva para a Bella"}
         />
-        <button type="submit" className="enviar" disabled={!texto.trim() || ocupado}>
-          ➤
-        </button>
+        <div className="barra-acoes">
+          <button type="button" className="icone-btn" onClick={() => fotoInputRef.current?.click()} aria-label="Anexar foto ou PDF" disabled={ocupado}>
+            <Icone nome="clipe" />
+          </button>
+          <button
+            type="button"
+            className={"icone-btn " + (modoConversa ? "ligado" : "")}
+            onClick={alternarModoConversa}
+            aria-pressed={modoConversa}
+            aria-label="Modo conversa, mãos livres"
+          >
+            <Icone nome="voz" />
+          </button>
+          {modoConversa && <small>Mãos livres ligado</small>}
+          <span className="espaco" />
+          <button type="button" className={"icone-btn mic " + (ouvindo ? "gravando" : "")} onClick={toggleMic} aria-label={ouvindo ? "Parar de ouvir" : "Falar"}>
+            <Icone nome="mic" />
+          </button>
+          <button type="submit" className="enviar" disabled={!texto.trim() || ocupado} aria-label="Enviar">
+            <Icone nome="enviar" />
+          </button>
+        </div>
+        <input ref={fotoInputRef} type="file" accept="image/*,.pdf" style={{ display: "none" }} onChange={enviarFoto} />
       </form>
     </div>
   );
@@ -1686,7 +1720,7 @@ function PainelSobre({ fechar }) {
           <li>📷 Lê foto ou PDF de documento (boleto vira conta, apólice vira lembrete de parcela)</li>
           <li>🔒 Cofre de senhas com PIN, organizado em pastas, aceita anexar arquivos</li>
           <li>📇 Contatos com WhatsApp pessoal/profissional — importa tudo de uma vez via .vcf</li>
-          <li>📝 Gera relatório/atestado/glosa/orçamento em .docx de verdade, sempre um rascunho</li>
+          <li>📝 Escreve relatório, glosa, orçamento e atestado em PDF e guarda na aba Relatórios, com a situação de cada um</li>
           <li>🏥 Cadastra ou consulta cirurgias no CMOT, só quando você pedir</li>
           <li>🧠 Memória de longo prazo — guarda fatos que valem sempre, não só do dia</li>
           <li>🗣️ Voz natural (Google) além da voz padrão do navegador</li>
@@ -1701,7 +1735,7 @@ function PainelSobre({ fechar }) {
         <ul className="lista-sobre">
           <li>Toque no microfone e fale — não precisa digitar</li>
           <li>"Guarda isso" salva uma memória; "usa o modelo X" reaproveita um documento aprovado</li>
-          <li>O ícone 💾 no topo mostra backup, calendário e notificações</li>
+          <li>O menu no topo (três pontos) tem backup, calendário, voz e tema</li>
         </ul>
       </div>
     </div>

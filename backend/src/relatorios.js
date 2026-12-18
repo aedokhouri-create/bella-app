@@ -20,6 +20,7 @@ export const SITUACOES = [
   "Autorizado / concluído",
   "Negado / encerrado",
   "Cancelado",
+  "Arquivado",
 ];
 export const PARA_RESOLVER = ["Rascunho", "Pendente (ação nossa)", "A confirmar"];
 

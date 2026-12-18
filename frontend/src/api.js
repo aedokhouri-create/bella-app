@@ -154,3 +154,25 @@ export const pushInscrever = (inscricao) =>
     body: JSON.stringify(inscricao),
   }).then(json);
 export const pushTestar = () => fetch("/api/push/testar", { method: "POST" }).then(json);
+
+/* ---------------- Relatórios ---------------- */
+const enviarJSON = (url, method, corpo) =>
+  fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) }).then(json);
+
+export const listarRelatorios = () => fetch("/api/relatorios").then(json);
+export const criarRelatorio = (dados) => enviarJSON("/api/relatorios", "POST", dados);
+export const atualizarRelatorio = (id, dados) => enviarJSON(`/api/relatorios/${id}`, "PATCH", dados);
+export const apagarRelatorio = (id) => fetch(`/api/relatorios/${id}`, { method: "DELETE" }).then(json);
+export const importarRelatorios = (linhas) => enviarJSON("/api/relatorios/importar", "POST", { linhas });
+export const apagarArquivoRelatorio = (id) => fetch(`/api/relatorios/arquivos/${id}`, { method: "DELETE" }).then(json);
+export const anexarArquivoRelatorio = (id, arquivo) =>
+  fetch(`/api/relatorios/${id}/arquivos`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream", "X-Nome-Arquivo": encodeURIComponent(arquivo.name) },
+    body: arquivo,
+  }).then(json);
+export async function baixarArquivoRelatorio(id) {
+  const res = await fetch(`/api/relatorios/arquivos/${id}`);
+  if (!res.ok) throw new Error("Não consegui abrir o arquivo.");
+  return res.blob();
+}

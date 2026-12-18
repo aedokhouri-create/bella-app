@@ -75,7 +75,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS modelos_documento (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nome TEXT NOT NULL,         -- nome curto pra reconhecer, ex.: "Atestado padrão de afastamento"
-    dados TEXT NOT NULL,        -- JSON: {titulo, subtitulo, secoes, fechamento} — mesmo formato do gerar_documento_docx
+    dados TEXT NOT NULL,        -- JSON: {titulo, subtitulo, secoes, fechamento} — mesmo formato do gerar_documento
     criado_em TEXT DEFAULT (datetime('now'))
   );
 

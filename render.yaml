@@ -20,6 +20,9 @@ services:
         sync: false
       - key: ANTHROPIC_MODEL
         value: claude-opus-5-5
+      # Endereço público da Bella — usado pelo conector do Claude (MCP + OAuth).
+      - key: BELLA_URL
+        value: https://bella-app-cp0x.onrender.com
       - key: CMOT_BASE_URL
         value: https://cmot-app.onrender.com
       - key: CMOT_EMAIL
