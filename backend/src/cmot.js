@@ -216,13 +216,18 @@ async function registrarCirurgia({
 // Cirurgias do médico (dele) numa data — padrão hoje. Usado tanto pela ferramenta de
 // chat quanto pelo lembrete diário automático. Nunca cancelada.
 export async function listarCirurgiasDoDia(data) {
-  const alvo = data || new Date().toISOString().split("T")[0];
+  const alvo = data || new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bahia" }).format(new Date());
+  return listarCirurgiasDoPeriodo(alvo, alvo);
+}
+
+export async function listarCirurgiasDoPeriodo(de, ate) {
   const medicoId = await obterMedicoIdPadrao();
   const cirurgias = await cmotFetch("/cirurgias");
   return cirurgias
-    .filter((c) => c.medico_id === medicoId && c.data_prevista === alvo && c.status !== "CANCELADA")
-    .sort((a, b) => (a.horario || "99:99").localeCompare(b.horario || "99:99"))
+    .filter((c) => c.medico_id === medicoId && c.data_prevista >= de && c.data_prevista <= ate && c.status !== "CANCELADA")
+    .sort((a, b) => a.data_prevista.localeCompare(b.data_prevista) || (a.horario || "99:99").localeCompare(b.horario || "99:99"))
     .map((c) => ({
+      data: c.data_prevista,
       paciente: c.paciente_nome,
       procedimento: c.procedimento,
       hospital: c.hospital,

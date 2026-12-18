@@ -29,14 +29,17 @@ export function chavePublicaPush() {
 
 // Manda a notificação para todos os dispositivos inscritos (iPhone, iPad...).
 // "Melhor esforço": nunca lança — inscrição expirada é removida silenciosamente.
+// Devolve quantos aparelhos receberam.
 export async function enviarPush({ titulo, corpo, url }) {
-  if (!garantirConfigurado()) return;
+  if (!garantirConfigurado()) return 0;
+  let enviados = 0;
   const inscricoes = listarInscricoesPush();
   const payload = JSON.stringify({ title: titulo, body: corpo, url: url || "/" });
   await Promise.all(
     inscricoes.map(async (inscricao) => {
       try {
         await webpush.sendNotification(inscricao, payload);
+        enviados++;
       } catch (erro) {
         if (erro.statusCode === 404 || erro.statusCode === 410) {
           apagarInscricaoPush(inscricao.endpoint);
@@ -46,4 +49,5 @@ export async function enviarPush({ titulo, corpo, url }) {
       }
     })
   );
+  return enviados;
 }

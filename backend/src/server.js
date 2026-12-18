@@ -14,6 +14,7 @@ import memoriasRouter from "./routes/memorias.js";
 import vozRouter from "./routes/voz.js";
 import modelosRouter from "./routes/modelos.js";
 import calendarioRouter from "./routes/calendario.js";
+import agendaRouter from "./routes/agenda.js";
 import relatoriosRouter from "./routes/relatorios.js";
 import pushRouter from "./routes/push.js";
 import { iniciarTarefasAgendadas } from "./tarefasAgendadas.js";
@@ -48,6 +49,7 @@ app.use("/api/modelos", modelosRouter);
 app.use("/api/calendario", calendarioRouter);
 app.use("/api/push", pushRouter);
 app.use("/api/relatorios", relatoriosRouter);
+app.use("/api/agenda", agendaRouter);
 
 // Em produção, o backend também serve o frontend já compilado (mesmo servidor).
 const frontendDist = path.join(__dirname, "../../frontend/dist");

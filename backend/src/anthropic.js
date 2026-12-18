@@ -4,6 +4,10 @@
 import Anthropic from "@anthropic-ai/sdk";
 import {
   criarTarefa,
+  listarTarefas,
+  listarContas,
+  buscarTarefa,
+  atualizarTarefa,
   criarConta,
   buscarContatos,
   listarMemorias,
@@ -56,8 +60,45 @@ const ferramentaCriarTarefa = {
           "(mesmo dia do mês, ou 7 dias depois) — ele não precisa pedir de novo. Deixe vazio para " +
           "tarefas de uma vez só.",
       },
+      lembrete_min: {
+        type: "integer",
+        description: "Minutos antes da hora para avisar no celular (0 = na hora, 60 = 1 hora antes, 1440 = 1 dia antes, -1 = sem aviso). Padrão 15. Só vale se a tarefa tiver hora.",
+      },
     },
     required: ["titulo"],
+  },
+};
+
+const ferramentaConsultarTarefas = {
+  name: "consultar_tarefas",
+  description:
+    "Lê as tarefas e contas a pagar em aberto dele, com id. Use quando ele perguntar o que tem para fazer, e antes " +
+    "de concluir ou remarcar uma tarefa. Se a pergunta for sobre a agenda do dia, veja também consultar_cirurgias_cmot.",
+  input_schema: {
+    type: "object",
+    properties: {
+      de: { type: "string", description: "YYYY-MM-DD (opcional)" },
+      ate: { type: "string", description: "YYYY-MM-DD (opcional)" },
+    },
+  },
+};
+
+const ferramentaAtualizarTarefa = {
+  name: "atualizar_tarefa",
+  description:
+    "Conclui, remarca ou muda uma tarefa que já existe. Ache o id antes com consultar_tarefas; se houver mais de " +
+    "uma possível, pergunte qual é.",
+  input_schema: {
+    type: "object",
+    properties: {
+      id: { type: "integer" },
+      titulo: { type: "string" },
+      data: { type: "string", description: "YYYY-MM-DD" },
+      hora: { type: "string", description: "HH:MM" },
+      lembrete_min: { type: "integer", description: "Minutos antes; -1 = sem aviso" },
+      status: { type: "string", enum: ["pendente", "concluida"] },
+    },
+    required: ["id"],
   },
 };
 
@@ -527,6 +568,8 @@ function historicoParaMensagens(historico = []) {
 
 const FERRAMENTAS = [
   ferramentaCriarTarefa,
+  ferramentaConsultarTarefas,
+  ferramentaAtualizarTarefa,
   ferramentaCriarContaPagar,
   ferramentaWhatsApp,
   ferramentaGerarDocumento,
@@ -612,6 +655,34 @@ export async function conversar({ message, history, imagem }) {
           type: "tool_result",
           tool_use_id: bloco.id,
           content: `Tarefa criada com sucesso (id ${tarefa.id}): "${tarefa.titulo}".`,
+        });
+      } else if (bloco.name === "consultar_tarefas") {
+        const { de, ate } = bloco.input;
+        const noPeriodo = (d) => (!de || (d && d >= de)) && (!ate || (d && d <= ate));
+        const linhas = [
+          ...listarTarefas().filter((t) => t.status !== "concluida" && noPeriodo(t.data))
+            .map((t) => `tarefa id ${t.id} — ${t.data || "sem data"} ${t.hora || ""} — ${t.titulo}`),
+          ...listarContas().filter((c) => c.status !== "pago" && noPeriodo(c.vencimento))
+            .map((c) => `conta a pagar — vence ${c.vencimento} — ${c.titulo}${c.valor != null ? ` — R$ ${Number(c.valor).toFixed(2)}` : ""}`),
+        ];
+        toolResults.push({
+          type: "tool_result",
+          tool_use_id: bloco.id,
+          content: linhas.length ? `${linhas.slice(0, 80).join("\n")}${linhas.length > 80 ? `\n(e mais ${linhas.length - 80})` : ""}` : "Nada em aberto nesse período.",
+        });
+      } else if (bloco.name === "atualizar_tarefa") {
+        const { id, ...campos } = bloco.input;
+        const tarefa = buscarTarefa(id) && atualizarTarefa(id, campos);
+        if (tarefa) {
+          tarefasCriadas.push(tarefa); // a tela mostra a tarefa e atualiza a agenda
+          sincronizarTarefaApple(tarefa);
+          sincronizarTarefaGoogle(tarefa);
+        }
+        toolResults.push({
+          type: "tool_result",
+          tool_use_id: bloco.id,
+          content: tarefa ? `Atualizada: "${tarefa.titulo}", ${tarefa.data || "sem data"} ${tarefa.hora || ""}, ${tarefa.status}.` : `Não existe tarefa com id ${id}.`,
+          is_error: !tarefa,
         });
       } else if (bloco.name === "criar_conta_pagar") {
         const conta = criarConta(bloco.input);

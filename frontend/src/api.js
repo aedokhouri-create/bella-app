@@ -176,3 +176,4 @@ export async function baixarArquivoRelatorio(id) {
   if (!res.ok) throw new Error("Não consegui abrir o arquivo.");
   return res.blob();
 }
+export const listarCirurgias = (de, ate) => fetch(`/api/agenda/cirurgias?de=${de}&ate=${ate}`).then(json);

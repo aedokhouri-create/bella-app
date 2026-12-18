@@ -105,6 +105,9 @@ for (const tabela of ["tarefas", "contas_pagar"]) {
 {
   const cols = db.prepare("PRAGMA table_info(tarefas)").all().map((c) => c.name);
   if (!cols.includes("recorrencia")) db.exec("ALTER TABLE tarefas ADD COLUMN recorrencia TEXT");
+  // Lembrete: minutos antes da hora (vazio = padrão, -1 = sem aviso) e o último já enviado.
+  if (!cols.includes("lembrete_min")) db.exec("ALTER TABLE tarefas ADD COLUMN lembrete_min INTEGER");
+  if (!cols.includes("lembrete_enviado")) db.exec("ALTER TABLE tarefas ADD COLUMN lembrete_enviado TEXT");
 }
 
 /* ---------------- Config (chave/valor) ---------------- */
@@ -240,8 +243,8 @@ export function buscarTarefa(id) {
 export function criarTarefa(t) {
   const info = db
     .prepare(
-      `INSERT INTO tarefas (titulo, descricao, data, hora, prioridade, categoria, recorrencia)
-       VALUES (@titulo, @descricao, @data, @hora, @prioridade, @categoria, @recorrencia)`
+      `INSERT INTO tarefas (titulo, descricao, data, hora, prioridade, categoria, recorrencia, lembrete_min)
+       VALUES (@titulo, @descricao, @data, @hora, @prioridade, @categoria, @recorrencia, @lembrete_min)`
     )
     .run({
       titulo: t.titulo,
@@ -251,12 +254,13 @@ export function criarTarefa(t) {
       prioridade: t.prioridade || "media",
       categoria: t.categoria || null,
       recorrencia: t.recorrencia || null,
+      lembrete_min: Number.isInteger(t.lembrete_min) ? t.lembrete_min : null,
     });
   return db.prepare("SELECT * FROM tarefas WHERE id = ?").get(info.lastInsertRowid);
 }
 
 export function atualizarTarefa(id, campos) {
-  const permitidos = ["titulo", "descricao", "data", "hora", "prioridade", "categoria", "status", "recorrencia"];
+  const permitidos = ["titulo", "descricao", "data", "hora", "prioridade", "categoria", "status", "recorrencia", "lembrete_min"];
   const sets = [];
   const valores = {};
   for (const c of permitidos) {
@@ -322,6 +326,10 @@ export function apagarTarefasConcluidasAntigas(hojeISO, diasLimite = 30) {
   const apagar = db.prepare("DELETE FROM tarefas WHERE id = ?");
   for (const t of alvo) apagar.run(t.id);
   return alvo.length;
+}
+
+export function marcarLembreteEnviado(id, marca) {
+  db.prepare("UPDATE tarefas SET lembrete_enviado = ? WHERE id = ?").run(marca, id);
 }
 
 export function apagarTarefa(id) {

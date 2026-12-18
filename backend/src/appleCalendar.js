@@ -52,7 +52,7 @@ async function obterCalendario(client) {
   return escrivivel;
 }
 
-function montarICS({ uid, titulo, descricao, data, hora }) {
+function montarICS({ uid, titulo, descricao, data, hora, lembrete }) {
   const agora = new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
   let dtStart, allDay;
   if (hora) {
@@ -74,6 +74,8 @@ function montarICS({ uid, titulo, descricao, data, hora }) {
     !allDay && `DURATION:PT1H`,
     `SUMMARY:${escapar(titulo)}`,
     descricao && `DESCRIPTION:${escapar(descricao)}`,
+    // O próprio Calendário do iPhone toca o aviso, mesmo sem a Bella.
+    hora && lembrete !== -1 && `BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:${escapar(titulo)}\r\nTRIGGER:-PT${lembrete ?? 15}M\r\nEND:VALARM`,
     "END:VEVENT",
     "END:VCALENDAR",
   ]
@@ -83,7 +85,7 @@ function montarICS({ uid, titulo, descricao, data, hora }) {
 
 // Cria (ou recria) o evento no Calendário da Apple. Retorna { uid, url } ou null se
 // a sincronização estiver desativada ou falhar (nunca lança — é sempre "melhor esforço").
-export async function sincronizarEvento({ uidExistente, urlExistente, titulo, descricao, data, hora }) {
+export async function sincronizarEvento({ uidExistente, urlExistente, titulo, descricao, data, hora, lembrete }) {
   if (!data) return null; // sem data não faz sentido criar evento
   try {
     const client = await obterCliente();
@@ -100,7 +102,7 @@ export async function sincronizarEvento({ uidExistente, urlExistente, titulo, de
     const resposta = await client.createCalendarObject({
       calendar: calendario,
       filename,
-      iCalString: montarICS({ uid, titulo, descricao, data, hora }),
+      iCalString: montarICS({ uid, titulo, descricao, data, hora, lembrete }),
     });
     if (!resposta.ok) throw new Error(`CalDAV respondeu ${resposta.status}`);
     const url = new URL(filename, calendario.url).toString();

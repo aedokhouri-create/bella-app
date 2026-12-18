@@ -35,13 +35,16 @@ import {
   pushInscrever,
   pushTestar,
   listarModelos,
+  listarCirurgias,
   apagarModelo,
 } from "./api.js";
 import { parseVCF } from "./vcf.js";
 import Icone from "./Icone.jsx";
+import MeuDia from "./MeuDia.jsx";
+import FormTarefa from "./FormTarefa.jsx";
 import Relatorios, { ArquivoRelatorio } from "./Relatorios.jsx";
 
-const hojeChave = () => "nina_chat_" + new Date().toISOString().slice(0, 10);
+const hojeChave = () => "nina_chat_" + isoDe(new Date());
 
 const CHAVE_VOZ_ESCOLHIDA = "bella_voz_escolhida";
 const CHAVE_TEMA = "bella_tema"; // "" (automático, segue o sistema) | "claro" | "escuro"
@@ -165,7 +168,7 @@ const CATEGORIAS_COFRE = [
 ];
 
 export default function App() {
-  const [aba, setAba] = useState("conversa"); // conversa | tarefas | relatorios | contatos | cofre
+  const [aba, setAba] = useState(() => (new URLSearchParams(location.search).get("aba") === "tarefas" ? "tarefas" : "conversa")); // conversa | tarefas | relatorios | contatos | cofre
   const [menuAberto, setMenuAberto] = useState(false);
   const [pedido, setPedido] = useState(null); // texto começado em outra aba para a Bella
   const [tarefas, setTarefas] = useState([]);
@@ -178,8 +181,15 @@ export default function App() {
   const [tema, setTema] = useState(() => localStorage.getItem(CHAVE_TEMA) || "");
 
   useEffect(() => {
-    recarregarTarefas();
-    recarregarContas();
+    function atualizar() {
+      if (document.visibilityState !== "visible") return;
+      recarregarTarefas();
+      recarregarContas();
+    }
+    atualizar();
+    // Ao voltar para o app, busca o que mudou em outro aparelho ou pelo Claude.
+    document.addEventListener("visibilitychange", atualizar);
+    return () => document.removeEventListener("visibilitychange", atualizar);
   }, []);
 
   useEffect(() => {
@@ -268,6 +278,12 @@ export default function App() {
             aposCriarConta={recarregarContas}
             pedido={pedido}
             irPara={setAba}
+            tarefas={tarefas}
+            contas={contas}
+            concluir={async (t) => {
+              await atualizarTarefa(t.id, { status: "concluida" }).catch(() => alert("Não consegui marcar agora. Tente de novo."));
+              recarregarTarefas();
+            }}
           />
         </div>
         {aba === "relatorios" && (
@@ -327,7 +343,7 @@ export default function App() {
 }
 
 /* ---------------- Conversa (chat + voz) ---------------- */
-function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedido, irPara }) {
+function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedido, irPara, tarefas, contas, concluir }) {
   const [mensagens, setMensagens] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem(hojeChave())) || [];
@@ -573,20 +589,14 @@ function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedido, irPara }) {
       <div className="mensagens">
         {mensagens.length === 0 && (
           <div className="inicio">
-            <img src={capaBella} alt="" />
-            <h1>Oi, doutor. Como posso ajudar?</h1>
+            <h1>Oi, doutor. Este é o seu dia</h1>
+            <MeuDia hoje={isoDe(new Date())} tarefas={tarefas} contas={contas} concluir={concluir} irPara={irPara} />
             <div className="sugestoes">
               <button type="button" onClick={() => irPara("relatorios")}>
                 <Icone nome="relatorios" /> Fazer um relatório
               </button>
               <button type="button" onClick={() => fotoInputRef.current?.click()}>
                 <Icone nome="foto" /> Ler uma foto ou PDF
-              </button>
-              <button type="button" onClick={() => enviar("Quais são minhas cirurgias de hoje?")}>
-                <Icone nome="agenda" /> Minhas cirurgias de hoje
-              </button>
-              <button type="button" onClick={() => enviar("Quais relatórios estão para resolver?")}>
-                <Icone nome="conversa" /> Relatórios para resolver
               </button>
             </div>
           </div>
@@ -712,7 +722,8 @@ function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedido, irPara }) {
 
 /* ---------------- Tarefas ---------------- */
 function isoDe(d) {
-  return d.toISOString().slice(0, 10);
+  // Data do aparelho, não a de Londres: depois das 21h em Salvador elas são dias diferentes.
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 // Exporta um item (tarefa ou conta) como arquivo .ics — ao tocar, o iPhone
@@ -761,76 +772,80 @@ function baixarICS({ titulo, data, hora, descricao }) {
 
 function Agenda({ tarefas, recarregarTarefas, setTarefas, contas, recarregarContas, setContas }) {
   const [sub, setSub] = useState("calendario"); // calendario | tarefas | contas
+  const [form, setForm] = useState(null); // { tarefa } para editar, { data } para criar
 
   return (
     <div className="painel-tarefas">
+      <div className="rel-topo">
+        <h1>Agenda</h1>
+        <button type="button" className="btn-principal compacto" onClick={() => setForm({ data: isoDe(new Date()) })}>Nova tarefa</button>
+      </div>
+      <AvisoLembretes />
       <div className="subabas">
         <button className={sub === "calendario" ? "sel" : ""} onClick={() => setSub("calendario")}>
-          📆 Calendário
+          Calendário
         </button>
         <button className={sub === "tarefas" ? "sel" : ""} onClick={() => setSub("tarefas")}>
-          ✅ Tarefas
+          Tarefas
         </button>
         <button className={sub === "contas" ? "sel" : ""} onClick={() => setSub("contas")}>
-          💰 Contas
+          Contas
         </button>
       </div>
       {sub === "calendario" && (
-        <Calendario tarefas={tarefas} recarregar={recarregarTarefas} setTarefas={setTarefas} contas={contas} />
+        <Calendario tarefas={tarefas} recarregar={recarregarTarefas} setTarefas={setTarefas} contas={contas} abrirForm={setForm} />
       )}
       {sub === "tarefas" && (
-        <ListaTarefas tarefas={tarefas} recarregar={recarregarTarefas} setTarefas={setTarefas} />
+        <ListaTarefas tarefas={tarefas} recarregar={recarregarTarefas} setTarefas={setTarefas} abrirForm={setForm} />
       )}
       {sub === "contas" && (
         <ListaContas contas={contas} recarregar={recarregarContas} setContas={setContas} />
       )}
+      {form && <FormTarefa {...form} fechar={() => setForm(null)} aoSalvar={recarregarTarefas} />}
+    </div>
+  );
+}
+
+// Sem a permissão de avisos, nenhum lembrete chega ao aparelho: mostra o botão até ligar.
+function AvisoLembretes() {
+  const [estado, setEstado] = useState(() => ("Notification" in window ? Notification.permission : "sem-suporte"));
+  const [ocupado, setOcupado] = useState(false);
+  if (estado === "granted") return null;
+  if (estado === "sem-suporte") {
+    // No iPhone, só o app instalado na Tela de Início recebe avisos.
+    if (!/iPhone|iPad/.test(navigator.userAgent)) return null;
+    return <p className="aviso-lembrete">Para receber lembretes, abra a Bella pelo ícone na Tela de Início.</p>;
+  }
+  if (estado === "denied") {
+    return <p className="aviso-lembrete">Os lembretes estão bloqueados neste aparelho. Para liberar, abra os Ajustes do aparelho, depois Notificações, e escolha a Bella.</p>;
+  }
+  return (
+    <div className="aviso-lembrete">
+      <span>Este aparelho ainda não recebe lembretes.</span>
+      <button
+        type="button"
+        disabled={ocupado}
+        onClick={async () => {
+          setOcupado(true);
+          const r = await ativarNotificacoesPush().catch(() => "erro");
+          setOcupado(false);
+          if (r === "ok") setEstado("granted");
+          else if (r === "negado") setEstado(Notification.permission);
+          else alert("Não consegui ativar agora. Tente de novo em instantes.");
+        }}
+      >
+        Ativar
+      </button>
     </div>
   );
 }
 
 const ORDEM_GRUPOS_TAREFAS = ["Hoje", "Amanhã", "Esta semana", "Mais tarde", "Sem data"];
 
-function ListaTarefas({ tarefas, recarregar, setTarefas }) {
+function ListaTarefas({ tarefas, recarregar, setTarefas, abrirForm }) {
   const [filtro, setFiltro] = useState("todas"); // hoje | todas
   const [mostrarAtrasadas, setMostrarAtrasadas] = useState(false);
   const [mostrarConcluidas, setMostrarConcluidas] = useState(false);
-  const [editandoId, setEditandoId] = useState(null);
-  const [edTitulo, setEdTitulo] = useState("");
-  const [edData, setEdData] = useState("");
-  const [edHora, setEdHora] = useState("");
-  const [edCategoria, setEdCategoria] = useState("");
-  const [edPrioridade, setEdPrioridade] = useState("media");
-
-  function iniciarEdicao(t) {
-    setEditandoId(t.id);
-    setEdTitulo(t.titulo || "");
-    setEdData(t.data || "");
-    setEdHora(t.hora || "");
-    setEdCategoria(t.categoria || "");
-    setEdPrioridade(t.prioridade || "media");
-  }
-  function cancelarEdicao() {
-    setEditandoId(null);
-  }
-  async function salvarEdicao(e) {
-    e.preventDefault();
-    if (!edTitulo.trim()) return;
-    const campos = {
-      titulo: edTitulo.trim(),
-      data: edData || null,
-      hora: edHora || null,
-      categoria: edCategoria.trim() || null,
-      prioridade: edPrioridade,
-    };
-    const id = editandoId;
-    setTarefas((lista) => lista.map((x) => (x.id === id ? { ...x, ...campos } : x)));
-    setEditandoId(null);
-    try {
-      await atualizarTarefa(id, campos);
-    } finally {
-      recarregar();
-    }
-  }
 
   async function alternar(t) {
     const novo = t.status === "concluida" ? "pendente" : "concluida";
@@ -904,37 +919,6 @@ function ListaTarefas({ tarefas, recarregar, setTarefas }) {
   }
 
   function cartaoTarefa(t) {
-    if (editandoId === t.id) {
-      return (
-        <form key={t.id} className="form-nota cartao-edicao" onSubmit={salvarEdicao}>
-          <input value={edTitulo} onChange={(e) => setEdTitulo(e.target.value)} autoFocus placeholder="Título" />
-          <div className="linha-conta">
-            <input type="date" value={edData} onChange={(e) => setEdData(e.target.value)} />
-            <input type="time" value={edHora} onChange={(e) => setEdHora(e.target.value)} />
-          </div>
-          <div className="linha-conta">
-            <input
-              value={edCategoria}
-              onChange={(e) => setEdCategoria(e.target.value)}
-              placeholder="Categoria (opcional)"
-            />
-            <select value={edPrioridade} onChange={(e) => setEdPrioridade(e.target.value)}>
-              <option value="baixa">Prioridade baixa</option>
-              <option value="media">Prioridade média</option>
-              <option value="alta">Prioridade alta</option>
-            </select>
-          </div>
-          <div className="linha-conta">
-            <button type="submit" className="btn-principal" disabled={!edTitulo.trim()}>
-              Salvar
-            </button>
-            <button type="button" className="btn-cancelar" onClick={cancelarEdicao}>
-              Cancelar
-            </button>
-          </div>
-        </form>
-      );
-    }
     return (
       <div key={t.id} className={"cartao prio-" + (t.prioridade || "media") + (t.status === "concluida" ? " feita" : "")}>
         <button className="check" onClick={() => alternar(t)} title="Concluir">
@@ -961,7 +945,7 @@ function ListaTarefas({ tarefas, recarregar, setTarefas }) {
               📅
             </button>
           )}
-          <button className="editar" onClick={() => iniciarEdicao(t)} title="Editar">
+          <button className="editar" onClick={() => abrirForm({ tarefa: t })} title="Editar">
             ✏️
           </button>
           {t.status !== "concluida" && (
@@ -1019,7 +1003,7 @@ function ListaTarefas({ tarefas, recarregar, setTarefas }) {
           ) : (
             <>
               <p>Nenhuma tarefa ainda.</p>
-              <p className="dica">Peça na aba Conversa: "anota que preciso pagar a conta de luz sexta".</p>
+              <p className="dica">Toque em Nova tarefa, ou peça na Conversa: "me lembra de ligar para o Fernando amanhã às 10h".</p>
             </>
           )}
         </div>
@@ -1298,13 +1282,34 @@ function ListaContas({ contas, recarregar, setContas }) {
 
 const DIAS_SEMANA = ["D", "S", "T", "Q", "Q", "S", "S"];
 
-function Calendario({ tarefas, recarregar, setTarefas, contas }) {
+function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
   const [mesAtual, setMesAtual] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
   const [diaSelecionado, setDiaSelecionado] = useState(() => isoDe(new Date()));
   const [sheetAberto, setSheetAberto] = useState(false);
+
+  const [cirurgias, setCirurgias] = useState([]);
+  const [semCmot, setSemCmot] = useState(false);
+
+  useEffect(() => {
+    let atual = true;
+    const fim = new Date(mesAtual.getFullYear(), mesAtual.getMonth() + 1, 0);
+    setCirurgias([]);
+    listarCirurgias(isoDe(mesAtual), isoDe(fim))
+      .then((l) => atual && (setCirurgias(l), setSemCmot(false)))
+      .catch(() => atual && setSemCmot(true));
+    return () => {
+      atual = false;
+    };
+  }, [mesAtual]);
+
+  const cirurgiasPorDia = useMemo(() => {
+    const mapa = {};
+    for (const c of cirurgias) (mapa[c.data] ||= []).push(c);
+    return mapa;
+  }, [cirurgias]);
 
   const itensPorDia = useMemo(() => {
     const mapa = {};
@@ -1346,6 +1351,7 @@ function Calendario({ tarefas, recarregar, setTarefas, contas }) {
 
   const hoje = isoDe(new Date());
   const itensDia = itensPorDia[diaSelecionado] || { tarefas: [], contas: [] };
+  const cirurgiasDia = cirurgiasPorDia[diaSelecionado] || [];
   const nomeMes = mesAtual.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
 
   const resumoMes = useMemo(() => {
@@ -1399,7 +1405,14 @@ function Calendario({ tarefas, recarregar, setTarefas, contas }) {
           const temAlta = item?.tarefas.some((t) => t.prioridade === "alta" && t.status !== "concluida");
           const pendentes = item ? item.tarefas.filter((t) => t.status !== "concluida").length : 0;
           const temConta = item && item.contas.length > 0;
-          const total = item ? item.tarefas.length + item.contas.length : 0;
+          const ops = cirurgiasPorDia[iso] || [];
+          const total = (item ? item.tarefas.length + item.contas.length : 0) + ops.length;
+          // Em tela grande, o dia mostra os compromissos por escrito.
+          const textos = [
+            ...ops.map((c) => ["cirurgia", `${c.horario || ""} ${c.procedimento}`]),
+            ...(item?.tarefas || []).filter((t) => t.status !== "concluida").map((t) => ["tarefa", `${t.hora || ""} ${t.titulo}`]),
+            ...(item?.contas || []).filter((c) => c.status !== "pago").map((c) => ["conta", c.titulo]),
+          ];
           return (
             <button
               key={i}
@@ -1417,8 +1430,17 @@ function Calendario({ tarefas, recarregar, setTarefas, contas }) {
               <span className="cal-dia-num">{d}</span>
               {total > 0 && (
                 <span className="cal-pontos">
+                  {ops.length > 0 && <span className="cal-ponto cirurgia" />}
                   {pendentes > 0 && <span className={"cal-ponto tarefa" + (temAlta ? " alta" : "")} />}
                   {temConta && <span className="cal-ponto conta" />}
+                </span>
+              )}
+              {textos.length > 0 && (
+                <span className="cal-textos">
+                  {textos.slice(0, 3).map(([tipo, txt], k) => (
+                    <span key={k} className={tipo}>{txt}</span>
+                  ))}
+                  {textos.length > 3 && <small>mais {textos.length - 3}</small>}
                 </span>
               )}
             </button>
@@ -1426,13 +1448,23 @@ function Calendario({ tarefas, recarregar, setTarefas, contas }) {
         })}
       </div>
 
+      {semCmot && <p className="dica cal-sem-cmot">Não consegui buscar as cirurgias do Instituto Khouri agora.</p>}
+
       {sheetAberto && (
         <div className="cal-sheet-fundo" onClick={() => setSheetAberto(false)}>
           <div className="cal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="cal-sheet-alca" />
             <div className="cal-lista-titulo">{formatarData(diaSelecionado)}</div>
+            {cirurgiasDia.map((c, k) => (
+              <div key={"op" + k} className="cal-item cirurgia">
+                <div className="cal-item-corpo">
+                  <div className="cal-item-titulo">{c.procedimento}</div>
+                  <div className="cal-item-meta">{[c.horario, c.paciente, c.hospital].filter(Boolean).join(" · ")}</div>
+                </div>
+              </div>
+            ))}
             {itensDia.tarefas.length === 0 && itensDia.contas.length === 0 ? (
-              <p className="dica">Nada por aqui. 🎉</p>
+              cirurgiasDia.length === 0 && <p className="dica">Nada marcado neste dia.</p>
             ) : (
               <>
                 {itensDia.tarefas.map((t) => (
@@ -1440,7 +1472,7 @@ function Calendario({ tarefas, recarregar, setTarefas, contas }) {
                     <button className="check" onClick={() => alternar(t)} title="Concluir">
                       {t.status === "concluida" ? "☑" : "☐"}
                     </button>
-                    <div className="cal-item-corpo">
+                    <div className="cal-item-corpo" role="button" tabIndex={0} onClick={() => abrirForm({ tarefa: t })} onKeyDown={(e) => e.key === "Enter" && abrirForm({ tarefa: t })}>
                       <div className="cal-item-titulo">{t.titulo}</div>
                       {(t.hora || t.categoria) && (
                         <div className="cal-item-meta">
@@ -1462,6 +1494,7 @@ function Calendario({ tarefas, recarregar, setTarefas, contas }) {
                 ))}
               </>
             )}
+            <button type="button" className="btn-secundario cal-nova" onClick={() => abrirForm({ data: diaSelecionado })}>Nova tarefa neste dia</button>
           </div>
         </div>
       )}

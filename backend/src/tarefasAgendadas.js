@@ -8,6 +8,7 @@ import { enviarEmail } from "./email.js";
 import { enviarPush, pushAtivo } from "./push.js";
 import { listarTarefas, listarContas, avancarTarefasRecorrentes, apagarTarefasConcluidasAntigas } from "./db.js";
 import { listarCirurgiasDoDia } from "./cmot.js";
+import { enviarLembretes } from "./lembretes.js";
 import { copiarArquivosParaNuvem } from "./relatorios.js";
 import { sincronizarPendentes } from "./calendarioSync.js";
 import { gerarCopiaDoBanco, apagarCopia, backupParaNuvem, nuvemAtiva } from "./backupBanco.js";
@@ -118,6 +119,24 @@ async function rodarLembreteDiario() {
   }
 }
 
+// Às 19h, avisa no celular o que há amanhã (só notificação, sem e-mail).
+async function rodarAvisoAmanha() {
+  const amanha = somarDias(isoDeHoje(), 1);
+  const tarefas = listarTarefas().filter((t) => t.status !== "concluida" && t.data === amanha);
+  const cirurgias = await listarCirurgiasDoDia(amanha).catch(() => []);
+  const itens = [
+    ...cirurgias.map((c) => `${c.horario || "Sem horário"} cirurgia: ${c.procedimento}`),
+    ...tarefas.map((t) => `${t.hora ? `${t.hora} ` : ""}${t.titulo}`),
+  ];
+  if (!itens.length) return;
+  const resto = itens.length - 4;
+  await enviarPush({
+    titulo: "Amanhã na sua agenda",
+    corpo: itens.slice(0, 4).join("\n") + (resto > 0 ? `\ne mais ${resto}` : ""),
+    url: "/?aba=tarefas",
+  });
+}
+
 export function iniciarTarefasAgendadas() {
   // Roda sempre (não depende de e-mail/push configurados) — sem isso, tarefas
   // marcadas como recorrentes ficariam paradas no mês em que foram criadas, e
@@ -146,6 +165,11 @@ export function iniciarTarefasAgendadas() {
     cron.schedule("0 8 * * 1", rodarBackupSemanal, { timezone: FUSO });
   } else {
     console.log("[agendado] BACKUP_EMAIL_USER/PASS não configurados — backup semanal desativado.");
+  }
+
+  if (pushAtivo()) {
+    cron.schedule("* * * * *", () => enviarLembretes(), { timezone: FUSO });
+    cron.schedule("0 19 * * *", rodarAvisoAmanha, { timezone: FUSO });
   }
 
   if (emailAtivo || pushAtivo()) {

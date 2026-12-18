@@ -22,6 +22,7 @@ export function sincronizarTarefaApple(tarefa) {
   return sincronizarEventoApple({
     uidExistente: tarefa.cal_apple_uid,
     urlExistente: tarefa.cal_apple_url,
+    lembrete: tarefa.lembrete_min,
     titulo: tarefa.titulo,
     descricao: tarefa.descricao,
     data: tarefa.data,

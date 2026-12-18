@@ -1,0 +1,19 @@
+// Cirurgias do CMOT para mostrar no calendário da Bella (só leitura).
+import { Router } from "express";
+import { listarCirurgiasDoPeriodo } from "../cmot.js";
+
+const router = Router();
+const DATA = /^\d{4}-\d{2}-\d{2}$/;
+
+router.get("/cirurgias", async (req, res) => {
+  const { de, ate } = req.query;
+  if (!DATA.test(de) || !DATA.test(ate)) return res.status(400).json({ erro: "Período inválido." });
+  try {
+    res.json(await listarCirurgiasDoPeriodo(de, ate));
+  } catch (erro) {
+    console.warn("[agenda] CMOT não respondeu:", erro.message);
+    res.status(502).json({ erro: "Não consegui buscar as cirurgias agora." });
+  }
+});
+
+export default router;

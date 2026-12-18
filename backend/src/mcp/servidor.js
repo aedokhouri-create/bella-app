@@ -99,6 +99,7 @@ function criarServidor() {
         prioridade: z.enum(["baixa", "media", "alta"]).optional(),
         categoria: z.string().optional().describe("trabalho, pessoal, familia, saude, financeiro..."),
         recorrencia: z.enum(["mensal", "semanal"]).optional().describe("Só para tarefas que se repetem"),
+        lembrete_min: z.number().int().min(-1).max(10080).optional().describe("Minutos antes da hora para avisar no celular; padrão 15; -1 = sem aviso"),
       },
       annotations: escrita,
     },
