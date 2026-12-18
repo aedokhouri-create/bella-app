@@ -160,7 +160,7 @@ export default function Entrada({ aoEntrar }) {
     <div className="cofre-lock">
       <div className="cadeado">🔒</div>
       <h2>{APP_NAME}</h2>
-      <p className="dica">Entre para continuar. A senha é a mesma do Instituto Khouri.</p>
+      <p className="dica">Entre com a senha da Bella.</p>
       <form onSubmit={entrarComSenha} className="form-pin">
         {faceIdAtivo && (
           <>

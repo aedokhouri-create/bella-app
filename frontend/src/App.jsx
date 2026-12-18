@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CHAVE_VOZ_ESCOLHIDA, pararFala } from "./voz.js";
+import Conversa from "./Conversa.jsx";
 import { APP_NAME } from "./config.js";
-import capaBella from "./assets/bella/capa-oculos.png";
+import rostoBella from "./assets/bella/rosto.jpg";
 import {
   listarTarefas,
   atualizarTarefa,
   apagarTarefa,
-  enviarMensagem,
   cofreStatus,
   cofreDefinir,
   cofreVerificar,
@@ -41,84 +42,10 @@ import {
 } from "./api.js";
 import { parseVCF } from "./vcf.js";
 import Icone from "./Icone.jsx";
-import MeuDia from "./MeuDia.jsx";
 import FormTarefa from "./FormTarefa.jsx";
-import Relatorios, { ArquivoRelatorio } from "./Relatorios.jsx";
+import Relatorios from "./Relatorios.jsx";
 
-const hojeChave = () => "nina_chat_" + isoDe(new Date());
-
-const CHAVE_VOZ_ESCOLHIDA = "bella_voz_escolhida";
 const CHAVE_TEMA = "bella_tema"; // "" (automático, segue o sistema) | "claro" | "escuro"
-
-// Alguns navegadores/vozes leem emoji em voz alta descrevendo a imagem
-// ("carinha feliz com bochecha rosada") em vez de ignorar — tira antes de falar.
-function removerEmojis(txt) {
-  return String(txt || "")
-    .replace(/\p{Extended_Pictographic}|\p{Emoji_Presentation}|️|‍/gu, "")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
-}
-
-// Único áudio de voz (Google) tocando por vez — módulo, não estado de
-// componente, pra o botão de som no topo conseguir interromper de qualquer lugar.
-let audioVozAtual = null;
-function pararFala() {
-  window.speechSynthesis?.cancel();
-  if (audioVozAtual) {
-    audioVozAtual.pause();
-    audioVozAtual = null;
-  }
-}
-
-// Escolhe a melhor voz em português disponível no navegador (varia por
-// aparelho/navegador — o iOS Safari costuma ter "Luciana" como a mais natural).
-// Se o usuário já escolheu uma voz nas configurações, usa essa em vez de adivinhar.
-function escolherVoz() {
-  const vozes = window.speechSynthesis?.getVoices() || [];
-  if (!vozes.length) return null;
-  const preferidaSalva = localStorage.getItem(CHAVE_VOZ_ESCOLHIDA);
-  if (preferidaSalva) {
-    const escolhida = vozes.find((v) => v.name === preferidaSalva);
-    if (escolhida) return escolhida;
-  }
-  const brasileiras = vozes.filter((v) => v.lang?.toLowerCase().startsWith("pt-br"));
-  const preferidas = ["luciana", "google português do brasil", "fernanda", "camila"];
-  for (const nome of preferidas) {
-    const achada = brasileiras.find((v) => v.name.toLowerCase().includes(nome));
-    if (achada) return achada;
-  }
-  if (brasileiras.length) return brasileiras[0];
-  return vozes.find((v) => v.lang?.toLowerCase().startsWith("pt")) || null;
-}
-
-// Redimensiona/comprime a foto no navegador antes de mandar pro servidor
-// (evita fotos de 5-10MB do iPhone travando o envio pela rede do hospital).
-function redimensionarImagem(file, maxLado = 1280, qualidade = 0.82) {
-  return new Promise((resolve, reject) => {
-    const leitor = new FileReader();
-    leitor.onerror = () => reject(new Error("Não consegui ler a foto."));
-    leitor.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("Não consegui abrir a foto."));
-      img.onload = () => {
-        let { width, height } = img;
-        if (width > maxLado || height > maxLado) {
-          const escala = maxLado / Math.max(width, height);
-          width = Math.round(width * escala);
-          height = Math.round(height * escala);
-        }
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        canvas.getContext("2d").drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL("image/jpeg", qualidade);
-        resolve({ base64: dataUrl.split(",")[1], mediaType: "image/jpeg", preview: dataUrl });
-      };
-      img.src = leitor.result;
-    };
-    leitor.readAsDataURL(file);
-  });
-}
 
 // O navegador exige a chave pública VAPID nesse formato (Uint8Array), não como string.
 function chaveParaUint8Array(base64) {
@@ -148,16 +75,6 @@ async function ativarNotificacoesPush() {
   return "ok";
 }
 
-// Lê um arquivo (ex.: PDF) como base64 puro, sem redimensionar — só faz sentido pra imagem.
-function lerArquivoBase64(file) {
-  return new Promise((resolve, reject) => {
-    const leitor = new FileReader();
-    leitor.onerror = () => reject(new Error("Não consegui ler o arquivo."));
-    leitor.onload = () => resolve({ base64: leitor.result.split(",")[1], mediaType: file.type || "application/pdf" });
-    leitor.readAsDataURL(file);
-  });
-}
-
 const CATEGORIAS_COFRE = [
   "🏥 Hospitais & Sistemas Médicos",
   "🏛️ Governo & Conselhos",
@@ -170,6 +87,7 @@ const CATEGORIAS_COFRE = [
 
 export default function App() {
   const [aba, setAba] = useState(() => (new URLSearchParams(location.search).get("aba") === "tarefas" ? "tarefas" : "conversa")); // conversa | tarefas | relatorios | contatos | cofre
+  const [estadoBella, setEstadoBella] = useState("inicio"); // inicio | quieta | ouvindo | pensando | falando
   const [menuAberto, setMenuAberto] = useState(false);
   const [pedido, setPedido] = useState(null); // texto começado em outra aba para a Bella
   const [tarefas, setTarefas] = useState([]);
@@ -226,10 +144,10 @@ export default function App() {
   const contasPendentes = contas.filter((c) => c.status !== "pago").length;
 
   return (
-    <div className="app">
+    <div className={"app" + (aba === "conversa" && estadoBella === "inicio" ? " na-capa" : "")}>
       <header className="topo">
         <div className="marca">
-          <img className="bolha-foto" src={capaBella} alt="" />
+          <img className={"bolha-foto " + estadoBella} src={rostoBella} alt="" />
           <strong>{APP_NAME}</strong>
         </div>
         <div className="topo-acoes">
@@ -275,6 +193,7 @@ export default function App() {
         <div className="aba-conversa" hidden={aba !== "conversa"}>
           <Conversa
             ttsOn={ttsOn}
+            aoMudarEstado={setEstadoBella}
             aposCriarTarefa={recarregarTarefas}
             aposCriarConta={recarregarContas}
             pedido={pedido}
@@ -343,387 +262,8 @@ export default function App() {
   );
 }
 
-/* ---------------- Conversa (chat + voz) ---------------- */
-function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedido, irPara, tarefas, contas, concluir }) {
-  const [mensagens, setMensagens] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem(hojeChave())) || [];
-    } catch {
-      return [];
-    }
-  });
-  const [texto, setTexto] = useState("");
-  const [ocupado, setOcupado] = useState(false);
-  const [ouvindo, setOuvindo] = useState(false);
-  const [modoConversa, setModoConversa] = useState(false);
-  const fimRef = useRef(null);
-  const recogRef = useRef(null);
-  const vozRef = useRef(null);
-  const modoConversaRef = useRef(false);
-  const fotoInputRef = useRef(null);
-  const textoRef = useRef(null);
-
-  useEffect(() => {
-    if (!pedido) return;
-    setTexto(pedido.texto);
-    textoRef.current?.focus();
-  }, [pedido]);
-
-  // A caixa cresce com o texto, até um limite.
-  useEffect(() => {
-    const c = textoRef.current;
-    if (!c) return;
-    c.style.height = "auto";
-    c.style.height = `${Math.min(c.scrollHeight, 180)}px`;
-  }, [texto]);
-
-  useEffect(() => {
-    localStorage.setItem(hojeChave(), JSON.stringify(mensagens));
-    fimRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [mensagens]);
-
-  // As vozes do navegador carregam de forma assíncrona (principalmente no
-  // Safari/iOS) — escutamos o evento certo para pegar a melhor assim que estiver pronta.
-  useEffect(() => {
-    if (!("speechSynthesis" in window)) return;
-    function atualizarVoz() {
-      vozRef.current = escolherVoz();
-    }
-    atualizarVoz();
-    window.speechSynthesis.addEventListener("voiceschanged", atualizarVoz);
-    return () => window.speechSynthesis.removeEventListener("voiceschanged", atualizarVoz);
-  }, []);
-
-  useEffect(() => {
-    modoConversaRef.current = modoConversa;
-  }, [modoConversa]);
-
-  // Se a voz escolhida for do Google (mais natural), busca o áudio pronto no
-  // servidor e toca; senão usa a síntese do navegador (mais robótica, mas grátis
-  // e instantânea). aoTerminar sempre é chamado no final, dos dois jeitos.
-  function falarTexto(txt, aoTerminar) {
-    const limpo = removerEmojis(txt);
-    const escolhida = localStorage.getItem(CHAVE_VOZ_ESCOLHIDA) || "";
-    pararFala();
-    if (escolhida.startsWith("google:")) {
-      sintetizarVoz(limpo, escolhida.slice(7))
-        .then(({ audioBase64 }) => {
-          const audio = new Audio(`data:audio/mp3;base64,${audioBase64}`);
-          audioVozAtual = audio;
-          audio.onended = () => aoTerminar?.();
-          audio.onerror = () => aoTerminar?.();
-          audio.play().catch(() => aoTerminar?.());
-        })
-        .catch(() => aoTerminar?.());
-      return;
-    }
-    if (!("speechSynthesis" in window)) {
-      aoTerminar?.();
-      return;
-    }
-    const u = new SpeechSynthesisUtterance(limpo);
-    u.lang = "pt-BR";
-    u.rate = 1.0;
-    u.pitch = 1.05;
-    if (vozRef.current) u.voice = vozRef.current;
-    u.onend = () => aoTerminar?.();
-    u.onerror = () => aoTerminar?.();
-    window.speechSynthesis.speak(u);
-  }
-
-  // Fala sob demanda (botão "Ouvir" em qualquer mensagem) — ignora o ttsOn,
-  // porque aqui é um pedido explícito, não a fala automática de resposta.
-  function ouvirTexto(txt) {
-    falarTexto(txt);
-  }
-
-  function falar(txt, aoTerminar) {
-    if (!ttsOn) {
-      aoTerminar?.();
-      return;
-    }
-    falarTexto(txt, aoTerminar);
-  }
-
-  async function enviar(conteudo) {
-    const msg = (conteudo ?? texto).trim();
-    if (!msg || ocupado) return;
-    setTexto("");
-    const historico = mensagens;
-    setMensagens((m) => [...m, { role: "user", text: msg }]);
-    setOcupado(true);
-    try {
-      const { reply, tarefas, contas, acoesWhatsApp, documentos, cmot, memorias, modelos } = await enviarMensagem(msg, historico);
-      setMensagens((m) => [...m, { role: "assistant", text: reply, tarefas, contas, acoesWhatsApp, documentos, cmot, memorias, modelos }]);
-      falar(reply, () => {
-        // Modo conversa: assim que ela termina de falar, volta a escutar sozinha.
-        if (modoConversaRef.current) iniciarEscuta();
-      });
-      if (tarefas && tarefas.length) aposCriarTarefa();
-      if (contas && contas.length) aposCriarConta();
-    } catch {
-      setMensagens((m) => [
-        ...m,
-        { role: "assistant", text: "Não consegui responder agora. Tente de novo." },
-      ]);
-    } finally {
-      setOcupado(false);
-    }
-  }
-
-  async function enviarFoto(e) {
-    const arquivo = e.target.files?.[0];
-    e.target.value = ""; // permite escolher o mesmo arquivo de novo depois
-    if (!arquivo || ocupado) return;
-    const ehPdf = arquivo.type === "application/pdf";
-    setOcupado(true);
-    try {
-      const { base64, mediaType, preview } = ehPdf
-        ? { ...(await lerArquivoBase64(arquivo)), preview: null }
-        : await redimensionarImagem(arquivo);
-      const historico = mensagens;
-      setMensagens((m) => [
-        ...m,
-        ehPdf
-          ? { role: "user", text: `📄 Documento enviado: ${arquivo.name}` }
-          : { role: "user", text: "📷 Foto enviada", foto: preview },
-      ]);
-      const { reply, tarefas, contas, acoesWhatsApp, documentos, cmot, memorias, modelos } = await enviarMensagem("", historico, { base64, mediaType });
-      setMensagens((m) => [...m, { role: "assistant", text: reply, tarefas, contas, acoesWhatsApp, documentos, cmot, memorias, modelos }]);
-      falar(reply, () => {
-        if (modoConversaRef.current) iniciarEscuta();
-      });
-      if (tarefas && tarefas.length) aposCriarTarefa();
-      if (contas && contas.length) aposCriarConta();
-    } catch {
-      setMensagens((m) => [
-        ...m,
-        {
-          role: "assistant",
-          text: ehPdf
-            ? "Não consegui ler esse documento. Tente de novo."
-            : "Não consegui ler essa foto. Tente tirar de novo, com mais luz.",
-        },
-      ]);
-    } finally {
-      setOcupado(false);
-    }
-  }
-
-  function iniciarEscuta() {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      alert("Seu navegador não suporta ditado por voz. Use o Safari (iPhone) ou Chrome.");
-      return;
-    }
-    const r = new SR();
-    r.lang = "pt-BR";
-    r.interimResults = true; // mostra o texto sendo captado ao vivo, e serve de rede de segurança
-    r.maxAlternatives = 1;
-    let recebeuResultado = false;
-    let ultimoTexto = "";
-    r.onstart = () => setOuvindo(true);
-    r.onend = () => {
-      setOuvindo(false);
-      if (recebeuResultado) return;
-      // Alguns navegadores (iOS Safari) encerram sem soltar o resultado final,
-      // mesmo já tendo captado algo (via interimResults) — usa isso como rede de segurança
-      // em vez de descartar tudo e dizer que não ouviu nada.
-      if (ultimoTexto.trim()) {
-        enviar(ultimoTexto);
-      } else {
-        setMensagens((m) => [
-          ...m,
-          {
-            role: "assistant",
-            text: "Não consegui ouvir nada. Confira se deu permissão de microfone pro Safari (Ajustes → Safari → Microfone) e tenta de novo, falando logo que tocar no microfone.",
-          },
-        ]);
-      }
-    };
-    r.onerror = (e) => {
-      setOuvindo(false);
-      const motivos = {
-        "not-allowed": "Preciso de permissão pra usar o microfone. Vai em Ajustes → Safari → Microfone e libera pro site da Bella.",
-        "no-speech": "Não peguei nenhuma fala. Tenta de novo falando logo depois de tocar no microfone.",
-        "audio-capture": "Não encontrei um microfone disponível.",
-        network: "Deu erro de conexão no ditado por voz. Confira sua internet e tenta de novo.",
-      };
-      setMensagens((m) => [
-        ...m,
-        { role: "assistant", text: motivos[e.error] || `Não consegui usar o microfone agora (${e.error}). Tenta de novo.` },
-      ]);
-    };
-    r.onresult = (e) => {
-      const resultado = e.results[e.results.length - 1];
-      const t = resultado[0].transcript;
-      ultimoTexto = t;
-      setTexto(t); // feedback ao vivo do que está sendo captado
-      if (resultado.isFinal) {
-        recebeuResultado = true;
-        setTexto("");
-        enviar(t);
-      }
-    };
-    recogRef.current = r;
-    r.start();
-  }
-
-  function toggleMic() {
-    if (ouvindo) {
-      recogRef.current?.stop();
-      return;
-    }
-    iniciarEscuta();
-  }
-
-  function alternarModoConversa() {
-    setModoConversa((v) => {
-      const novo = !v;
-      if (novo && !ouvindo && !ocupado) iniciarEscuta();
-      return novo;
-    });
-  }
-
-  return (
-    <div className="conversa">
-      <div className="mensagens">
-        {mensagens.length === 0 && (
-          <div className="inicio">
-            <h1>Oi, Aedo. Este é o seu dia</h1>
-            <MeuDia hoje={isoDe(new Date())} tarefas={tarefas} contas={contas} concluir={concluir} irPara={irPara} />
-            <div className="sugestoes">
-              <button type="button" onClick={() => irPara("relatorios")}>
-                <Icone nome="relatorios" /> Fazer um relatório
-              </button>
-              <button type="button" onClick={() => fotoInputRef.current?.click()}>
-                <Icone nome="foto" /> Ler uma foto ou PDF
-              </button>
-            </div>
-          </div>
-        )}
-        {mensagens.map((m, i) => (
-          <div key={i} className={"balao " + m.role}>
-            {m.foto && <img className="foto-msg" src={m.foto} alt="Foto enviada" />}
-            <div className="txt">{m.text}</div>
-            {m.role === "assistant" && m.text && (
-              <button type="button" className="btn-ouvir" onClick={() => ouvirTexto(m.text)} title="Ouvir esta mensagem">
-                <Icone nome="som" tamanho={16} /> Ouvir
-              </button>
-            )}
-            {m.tarefas?.map((t) => (
-              <div key={"t" + t.id} className="chip-tarefa">
-                ✅ {t.titulo}
-                {t.data ? ` · ${formatarData(t.data)}` : ""}
-                {t.hora ? ` ${t.hora}` : ""}
-              </div>
-            ))}
-            {m.contas?.map((c) => (
-              <div key={"c" + c.id} className="chip-tarefa chip-conta">
-                💰 {c.titulo}
-                {c.valor != null ? ` · R$ ${Number(c.valor).toFixed(2)}` : ""}
-                {` · vence ${formatarData(c.vencimento)}`}
-              </div>
-            ))}
-            {m.acoesWhatsApp?.map((a, j) => (
-              <a
-                key={j}
-                className="btn-whatsapp"
-                href={a.url}
-                onClick={(e) => {
-                  // No preview/desktop não tem WhatsApp instalado — evita erro de navegação.
-                  if (!/Mobi|iPhone|iPad|Android/i.test(navigator.userAgent)) {
-                    e.preventDefault();
-                    alert("Abrir WhatsApp só funciona no celular, com o app instalado.");
-                  }
-                }}
-              >
-                📲 Abrir WhatsApp ({a.conta}) para {a.contato}
-              </a>
-            ))}
-            {m.documentos?.map((d) =>
-              d.url ? (
-                <a key={d.id} className="btn-documento" href={d.url} download>
-                  Baixar "{d.titulo}" (Word)
-                </a>
-              ) : (
-                <ArquivoRelatorio key={d.id} arquivo={d} />
-              )
-            )}
-            {m.cmot?.map((c, j) => (
-              <div key={j} className="chip-tarefa chip-cmot">
-                Instituto Khouri: {c.pacienteNome}, {c.procedimento}.{" "}
-                {c.situacao === "alterada" ? "Cirurgia atualizada" : c.jaExistia ? "Pedido já existia" : c.situacao === "solicitada" ? "Pedido cadastrado" : "Cirurgia cadastrada como feita"}
-                {c.fotos > 0 && `, ${c.fotos} ${c.fotos === 1 ? "foto guardada" : "fotos guardadas"}`}
-              </div>
-            ))}
-            {m.memorias?.map((mm) => (
-              <div key={mm.id} className="chip-tarefa chip-memoria">
-                🧠 Guardei: {mm.conteudo}
-              </div>
-            ))}
-            {m.modelos?.map((md) => (
-              <div key={md.id} className="chip-tarefa chip-memoria">
-                📐 Modelo salvo: {md.nome}
-              </div>
-            ))}
-          </div>
-        ))}
-        {ocupado && <div className="pensando" role="status">Bella está trabalhando…</div>}
-        <div ref={fimRef} />
-      </div>
-
-      <form
-        className="barra"
-        onSubmit={(e) => {
-          e.preventDefault();
-          enviar();
-        }}
-      >
-        <textarea
-          ref={textoRef}
-          rows={1}
-          value={texto}
-          onChange={(e) => setTexto(e.target.value)}
-          onKeyDown={(e) => {
-            // No computador, Enter envia e Shift+Enter pula linha. No celular, o Enter pula linha.
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia("(pointer: fine)").matches) {
-              e.preventDefault();
-              enviar();
-            }
-          }}
-          placeholder={ouvindo ? "Ouvindo…" : "Fale ou escreva para a Bella"}
-        />
-        <div className="barra-acoes">
-          <button type="button" className="icone-btn" onClick={() => fotoInputRef.current?.click()} aria-label="Anexar foto ou PDF" disabled={ocupado}>
-            <Icone nome="clipe" />
-          </button>
-          <button
-            type="button"
-            className={"icone-btn " + (modoConversa ? "ligado" : "")}
-            onClick={alternarModoConversa}
-            aria-pressed={modoConversa}
-            aria-label="Modo conversa, mãos livres"
-          >
-            <Icone nome="voz" />
-          </button>
-          {modoConversa && <small>Mãos livres ligado</small>}
-          <span className="espaco" />
-          <button type="button" className={"icone-btn mic " + (ouvindo ? "gravando" : "")} onClick={toggleMic} aria-label={ouvindo ? "Parar de ouvir" : "Falar"}>
-            <Icone nome="mic" />
-          </button>
-          <button type="submit" className="enviar" disabled={!texto.trim() || ocupado} aria-label="Enviar">
-            <Icone nome="enviar" />
-          </button>
-        </div>
-        <input ref={fotoInputRef} type="file" accept="image/*,.pdf" style={{ display: "none" }} onChange={enviarFoto} />
-      </form>
-    </div>
-  );
-}
-
 /* ---------------- Tarefas ---------------- */
-function isoDe(d) {
+export function isoDe(d) {
   // Data do aparelho, não a de Londres: depois das 21h em Salvador elas são dias diferentes.
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
@@ -1514,7 +1054,7 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
   );
 }
 
-function formatarData(iso) {
+export function formatarData(iso) {
   if (!iso) return "";
   const [a, m, d] = iso.split("-");
   if (!d) return iso;
@@ -1776,10 +1316,10 @@ function PainelSobre({ fechar }) {
         <ul className="lista-sobre">
           <li>💬 Conversa por voz ou texto, lembra o que você pede (tarefas, contas)</li>
           <li>📅 Agenda em calendário — tarefas e contas por dia, marca concluído direto ali</li>
-          <li>📷 Lê foto ou PDF de documento (boleto vira conta, apólice vira lembrete de parcela)</li>
+          <li>📷 Lê várias fotos e PDFs de uma vez, junto com o seu pedido (boleto vira conta, apólice vira lembrete de parcela)</li>
           <li>🔒 Cofre de senhas com PIN, organizado em pastas, aceita anexar arquivos</li>
           <li>📇 Contatos com WhatsApp pessoal/profissional — importa tudo de uma vez via .vcf</li>
-          <li>📝 Escreve relatório, glosa, orçamento e atestado em PDF e guarda na aba Relatórios, com a situação de cada um</li>
+          <li>📝 Escreve relatório, glosa, orçamento, atestado e receita em PDF e guarda na aba Relatórios, com a situação de cada um</li>
           <li>🏥 Cadastra ou consulta cirurgias no CMOT, só quando você pedir</li>
           <li>🧠 Memória de longo prazo — guarda fatos que valem sempre, não só do dia</li>
           <li>🗣️ Voz natural (Google) além da voz padrão do navegador</li>
@@ -1792,7 +1332,7 @@ function PainelSobre({ fechar }) {
 
         <strong>💡 Dicas rápidas</strong>
         <ul className="lista-sobre">
-          <li>Toque no microfone e fale — não precisa digitar</li>
+          <li>Toque em Falar e dite com calma: o texto aparece na caixa, e só vai quando você enviar</li>
           <li>"Guarda isso" salva uma memória; "usa o modelo X" reaproveita um documento aprovado</li>
           <li>O menu no topo (três pontos) tem backup, calendário, voz e tema</li>
         </ul>

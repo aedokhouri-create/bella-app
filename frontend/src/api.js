@@ -22,12 +22,34 @@ export const atualizarTarefa = (id, campos) =>
 
 export const apagarTarefa = (id) => fetch(`/api/tarefas/${id}`, { method: "DELETE" }).then(json);
 
-export const enviarMensagem = (message, history, imagem) =>
+export const enviarMensagem = (message, history, imagens, pedidoId) =>
   fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, history, imagem }),
+    body: JSON.stringify({ message, history, imagens, pedidoId }),
   }).then(json);
+
+// Busca a resposta de um pedido que ficou no servidor (ex.: ele saiu do app no meio).
+export async function buscarResposta(pedidoId) {
+  const fim = Date.now() + 8 * 60 * 1000;
+  const esperar = () => new Promise((ok) => setTimeout(ok, 2500));
+  while (Date.now() < fim) {
+    let res;
+    try {
+      res = await fetch(`/api/chat/${pedidoId}`);
+    } catch {
+      await esperar(); // sem rede
+      continue;
+    }
+    if (res.status === 202) continue; // ainda trabalhando; o servidor já esperou
+    if ([502, 503, 504].includes(res.status)) {
+      await esperar();
+      continue;
+    }
+    return json(res);
+  }
+  throw new Error("Demorou demais. Veja na aba Relatórios se o documento ficou pronto.");
+}
 
 /* ---------------- Cofre (área secreta) ---------------- */
 export const cofreStatus = () => fetch("/api/cofre/status").then(json);

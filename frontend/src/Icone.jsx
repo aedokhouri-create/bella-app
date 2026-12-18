@@ -8,7 +8,6 @@ const TRACOS = {
   menu: "M5 12h.01M12 12h.01M19 12h.01",
   som: "M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6",
   mudo: "M4 9v6h4l5 4V5L8 9zM17 10l4 4M21 10l-4 4",
-  clipe: "M12 5v14M5 12h14",
   mic: "M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3ZM6 12a6 6 0 0 0 12 0M12 18v3",
   enviar: "M12 19V5M6 11l6-6 6 6",
   voz: "M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4",
@@ -16,6 +15,9 @@ const TRACOS = {
   busca: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-4-4",
   seta: "M9 6l6 6-6 6",
   compartilhar: "M12 15V4M8 8l4-4 4 4M5 13v7h14v-7",
+  fechar: "M6 6l12 12M18 6 6 18",
+  mais: "M12 5v14M5 12h14",
+  receita: "M5 3h14v18H5zM12 8v8M8 12h8",
   lixo: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
 };
 

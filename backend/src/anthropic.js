@@ -16,23 +16,23 @@ import {
   listarModelos,
   criarModelo,
 } from "./db.js";
-import { textoConsultaRelatorios, gerarEGuardarDocumento } from "./relatoriosIA.js";
+import { textoConsultaRelatorios, gerarEGuardarDocumento, gerarEGuardarReceita } from "./relatoriosIA.js";
 import { SITUACOES, atualizarRelatorio } from "./relatorios.js";
 
 // Últimas fotos da conversa, só na memória e por 30 minutos: permite mandar a foto
-// primeiro e dizer "cadastra essa cirurgia" depois. Foto já guardada sai da lista,
-// para nunca ir parar em outro paciente.
+// primeiro e pedir depois. Foto já guardada numa cirurgia fica marcada, para nunca
+// ir parar em outro paciente.
 const FOTO_VALE_MS = 30 * 60 * 1000;
 let fotosRecentes = [];
 
 // A cirurgia já está salva quando isto roda: se só a foto falhar, conta em vez de dar erro geral.
 async function guardarFotosRecentes(cirurgiaId, quantas) {
   const n = Math.max(0, Number(quantas) || 0);
-  const fotos = n ? fotosValidas().slice(-n) : [];
+  const fotos = n ? fotosValidas().filter((f) => !f.guardada).slice(-n) : [];
   if (!fotos.length) return { fotosGuardadas: 0, avisoFotos: n ? " Nenhuma foto recente disponível para guardar. Avise." : "" };
   try {
     await enviarFotosDaCirurgia(cirurgiaId, fotos);
-    fotosRecentes = fotosRecentes.filter((f) => !fotos.includes(f));
+    for (const f of fotos) f.guardada = true;
     return { fotosGuardadas: fotos.length, avisoFotos: "" };
   } catch (err) {
     console.error("Erro ao guardar fotos no CMOT:", err.message);
@@ -40,6 +40,13 @@ async function guardarFotosRecentes(cirurgiaId, quantas) {
   }
 }
 const fotosValidas = () => (fotosRecentes = fotosRecentes.filter((f) => Date.now() - f.em < FOTO_VALE_MS).slice(-10));
+
+// Fotos de mensagens anteriores que a Bella deve ver de novo: as dos últimos 10
+// minutos sempre; as mais antigas só se o pedido parecer falar delas.
+function fotosDeAntes(message) {
+  const pedeFoto = /cirurgi|cadastr|registr|relat|laudo|receita|atestado|glosa|or[çc]amento|foto|imagem|documento|pdf|guia/i.test(message || "");
+  return fotosValidas().filter((f) => pedeFoto || Date.now() - f.em < 10 * 60 * 1000).slice(-6);
+}
 import { cadastrarCirurgiaNoCmot, enviarFotosDaCirurgia, buscarCirurgiasCmot, alterarCirurgiaCmot, listarCirurgiasDoDia } from "./cmot.js";
 import { sincronizarTarefaApple, sincronizarContaApple, sincronizarTarefaGoogle, sincronizarContaGoogle } from "./calendarioSync.js";
 
@@ -276,6 +283,50 @@ const ferramentaGerarDocumento = {
       },
     },
     required: ["controle", "titulo", "identificacao", "secoes"],
+  },
+};
+
+const ferramentaGerarReceita = {
+  name: "gerar_receita",
+  description:
+    "Gera uma receita médica em PDF com o logotipo do Instituto Khouri, guardada na aba Relatórios, para ele " +
+    "conferir e assinar. Use só quando ele pedir uma receita. Medicamento, concentração, quantidade e posologia " +
+    "vêm SEMPRE dele ou da foto que ele mandou: nunca complete dose, frequência ou duração por conta própria, " +
+    "nem com o esquema usual. Se faltar, pergunte antes; se ele mandar fazer assim mesmo, deixe o campo vazio " +
+    "(sai '[____]'). Se a letra da foto estiver duvidosa, confirme o nome do remédio. Não serve para " +
+    "medicamentos que exigem Notificação de Receita (amarela A ou azul B): esses precisam do talão oficial, avise.",
+  input_schema: {
+    type: "object",
+    properties: {
+      paciente: { type: "string", description: "Nome completo" },
+      tipo: {
+        type: "string",
+        enum: ["simples", "antimicrobiano", "controle_especial"],
+        description:
+          "antimicrobiano: antibióticos, 2 vias, com idade e sexo. controle_especial: listas C1 e C5 da Portaria 344 e " +
+          "outros que ele disser, 2 vias. Se não tiver certeza da lista do remédio, pergunte.",
+      },
+      uso: { type: "string", description: "Ex.: 'Uso oral', 'Uso tópico'" },
+      itens: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            medicamento: { type: "string", description: "Nome e concentração, ex.: 'Dipirona 500 mg, comprimido'" },
+            quantidade: { type: "string", description: "Ex.: '1 caixa', '30 (trinta) comprimidos'. Vazio se ele não disse." },
+            posologia: { type: "string", description: "Como tomar, do jeito que ele disse. Vazio se ele não disse." },
+          },
+          required: ["medicamento"],
+        },
+      },
+      observacoes: { type: "string", description: "Orientações que ele pediu para incluir" },
+      endereco_paciente: { type: "string" },
+      idade_sexo: { type: "string", description: "Ex.: '45 anos, feminino'" },
+      endereco_emitente: { type: "string", description: "Endereço e telefone do consultório, só se ele já informou" },
+      data: { type: "string", description: "Data por extenso; vazio usa hoje" },
+      relatorio_id: { type: "integer", description: "Só para corrigir uma receita que já existe: o id dela na aba Relatórios" },
+    },
+    required: ["paciente", "tipo", "itens"],
   },
 };
 
@@ -577,7 +628,10 @@ function sistema(memorias = [], modelos = []) {
     "data de vencimento, use a ferramenta criar_conta_pagar — não precisa avisar que vai " +
     "usar uma ferramenta, apenas aja. Confirme depois em uma frase curta e natural " +
     "(ex.: 'Anotei — o IPTU vence dia 10' em vez de 'Conta criada com sucesso').\n\n" +
-    "Quando ele mandar uma foto: se for um boleto, fatura, carnê ou conta com valor e " +
+    "Quando ele mandar fotos ou PDF JUNTO com um pedido, faça o que ele pediu usando todos os " +
+    "anexos. Se as fotos parecerem ser de pacientes diferentes, confirme de quem é antes de gerar " +
+    "qualquer coisa.\n\n" +
+    "Quando ele mandar uma foto sem pedir nada: se for um boleto, fatura, carnê ou conta com valor e " +
     "data de vencimento legíveis, leia os dados e use criar_conta_pagar sozinha, sem " +
     "perguntar — depois confirme em uma frase curta o que você cadastrou (título, valor " +
     "e vencimento), para ele conferir. Se a data ou o valor não estiverem legíveis, não " +
@@ -597,13 +651,14 @@ function sistema(memorias = [], modelos = []) {
     "Quando ele pedir um relatório médico, laudo, contestação de glosa, orçamento " +
     "hospitalar/de honorários ou atestado (por foto de guia/documento + comando, ou só " +
     "por comando), use a ferramenta gerar_documento — ela cria um PDF de verdade e já " +
-    "guarda na aba Relatórios. Word só se ele pedir. Nunca invente código CBHPM/TUSS, CID, " +
+    "guarda na aba Relatórios. Para receita de remédio, use gerar_receita. Se ele pedir mais de " +
+    "um documento na mesma mensagem, faça todos. Word só se ele pedir. Nunca invente código CBHPM/TUSS, CID, " +
     "norma ou artigo científico: se não tiver certeza, deixe '[____]' e avise. Confira a " +
     "grafia do nome do paciente com o documento enviado. Se ele pedir para corrigir um " +
     "relatório, gere de novo com o relatorio_id dele. Preencha todos os campos que a ferramenta pedir seguindo " +
     "as regras dela (médico assistente, não perito; sem campo em branco silencioso; " +
     "conferir coerência de datas/CID-10 antes). Depois de gerar, avise em uma frase curta " +
-    "e natural que o arquivo está na aba Relatórios — e se houver algo para ele revisar ou " +
+    "e natural que o arquivo está aqui na conversa e guardado em Relatórios — e se houver algo para ele revisar ou " +
     "preencher, conte isso também, sempre deixando claro que é um rascunho para conferir, " +
     "nunca diga que está pronto para enviar.\n\n" +
     "O app do Instituto Khouri e o CMOT são o mesmo sistema da clínica. Quando ele mandar " +
@@ -654,6 +709,7 @@ const FERRAMENTAS = [
   ferramentaCriarContaPagar,
   ferramentaWhatsApp,
   ferramentaGerarDocumento,
+  ferramentaGerarReceita,
   ferramentaConsultarRelatorios,
   ferramentaAtualizarRelatorio,
   ferramentaCadastrarCirurgiaCmot,
@@ -664,9 +720,9 @@ const FERRAMENTAS = [
   ferramentaSalvarModeloDocumento,
 ];
 
-// Recebe { message, history, imagem } e devolve { reply, tarefas, contas, acoesWhatsApp, documentos }.
-// imagem (opcional): { base64, mediaType } — uma foto ou PDF enviado pelo usuário.
-export async function conversar({ message, history, imagem }) {
+// Recebe { message, history, anexos } e devolve { reply, tarefas, contas, acoesWhatsApp, documentos }.
+// anexos (opcional): [{ base64, mediaType }] — fotos ou PDFs enviados juntos.
+export async function conversar({ message, history, anexos: novos = [] }) {
   const client = getClient();
   if (!client) {
     return {
@@ -683,16 +739,20 @@ export async function conversar({ message, history, imagem }) {
     };
   }
 
-  if (imagem) fotosRecentes.push({ ...imagem, em: Date.now() });
-  // Pedido de cirurgia em texto: mostra de novo as fotos que vieram pouco antes.
-  const anexos = imagem ? [imagem] : /cirurgi|cadastr|registr/i.test(message || "") ? fotosValidas().slice(-4) : [];
+  const antigos = fotosDeAntes(message);
+  for (const a of novos) fotosRecentes.push({ base64: a.base64, mediaType: a.mediaType, em: Date.now() });
+  const anexos = [...antigos, ...novos];
+  const aviso = antigos.length
+    ? `\n\n[Os ${antigos.length} primeiros anexos são de mensagens anteriores, só para consulta; ` +
+      (novos.length ? `os ${novos.length} últimos chegaram agora.]` : "nenhum chegou agora. Não comente sobre eles se o assunto mudou.]")
+    : "";
   const conteudoUsuario = anexos.length
     ? [
         ...anexos.map((a) => ({
           type: a.mediaType === "application/pdf" ? "document" : "image",
           source: { type: "base64", media_type: a.mediaType, data: a.base64 },
         })),
-        { type: "text", text: message || (imagem?.mediaType === "application/pdf" ? "Aqui está o documento." : "Aqui está a foto.") },
+        { type: "text", text: (message?.trim() || "Aqui está.") + aviso },
       ]
     : message;
 
@@ -710,7 +770,7 @@ export async function conversar({ message, history, imagem }) {
   // Conversa comum é rápida; documento médico merece mais cuidado. Olha também as
   // últimas mensagens, porque a foto costuma vir depois do pedido.
   const recente = [message, ...(history || []).slice(-4).map((m) => m.text)].join(" ");
-  const esforco = /relat[oó]rio|laudo|glosa|or[çc]amento|atestado/i.test(recente) ? "medium" : "low";
+  const esforco = /relat[oó]rio|laudo|glosa|or[çc]amento|atestado|receita/i.test(recente) ? "medium" : "low";
 
   let resp;
   for (let volta = 0; volta < 6; volta++) {
@@ -816,18 +876,19 @@ export async function conversar({ message, history, imagem }) {
           content: r ? `Atualizado: ${r.paciente} — ${r.tipo || "relatório"} — situação: ${r.situacao}.` : `Não existe relatório com id ${id}.`,
           is_error: !r,
         });
-      } else if (bloco.name === "gerar_documento") {
+      } else if (bloco.name === "gerar_documento" || bloco.name === "gerar_receita") {
         const { avisos, ...dadosDocumento } = bloco.input;
+        const receita = bloco.name === "gerar_receita";
         try {
-          const { relatorio, arquivo } = await gerarEGuardarDocumento(dadosDocumento);
-          documentosGerados.push({ id: arquivo.id, relatorioId: relatorio.id, nome: arquivo.nome, titulo: dadosDocumento.titulo });
+          const { relatorio, arquivo } = await (receita ? gerarEGuardarReceita : gerarEGuardarDocumento)(dadosDocumento);
+          documentosGerados.push({ id: arquivo.id, relatorioId: relatorio.id, nome: arquivo.nome, titulo: receita ? "Receita" : dadosDocumento.titulo });
           toolResults.push({
             type: "tool_result",
             tool_use_id: bloco.id,
             content:
               `Documento gerado e guardado na aba Relatórios (id ${relatorio.id}). ` +
               (avisos ? `Avisos para o usuário: ${avisos}` : "Sem avisos pendentes.") +
-              " Lembre o usuário que é um rascunho para ele revisar antes de usar.",
+              (receita ? " Diga quais campos ficaram em branco e peça para ele conferir remédio, dose e quantidade antes de assinar." : " Lembre o usuário que é um rascunho para ele revisar antes de usar."),
           });
         } catch (err) {
           console.error("Erro ao gerar documento:", err);

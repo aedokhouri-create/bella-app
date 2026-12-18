@@ -21,6 +21,7 @@ export const TIPOS = [
   "Relatório de reembolso",
   "Orçamento",
   "Atestado",
+  "Receita",
 ];
 
 const cor = (s) =>

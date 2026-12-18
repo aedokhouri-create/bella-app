@@ -5,7 +5,7 @@ import PDFDocument from "pdfkit";
 
 const TROCAS = { "≥": ">=", "≤": "<=", "→": "->", "−": "-", "☐": "[ ]", "☑": "[x]", "✓": "x", "\u00a0": " ", "\u202f": " ", "\u2011": "-" };
 // A fonte padrão do PDF cobre o português; o que ela não tem sairia como sujeira.
-function txt(valor) {
+export function txt(valor) {
   return String(valor ?? "")
     .normalize("NFC")
     .replace(/[≥≤→−☐☑✓\u00a0\u202f\u2011]/g, (c) => TROCAS[c])
