@@ -1,15 +1,17 @@
 // Status e conexão da sincronização automática de calendário (Apple + Google).
 import { Router } from "express";
 import { appleAtivo } from "../appleCalendar.js";
-import { googleAtivo, googleConectado, urlAutorizacao, concluirAutorizacao } from "../googleCalendar.js";
+import { googleAtivo, googleConectado, driveAutorizado, urlAutorizacao, concluirAutorizacao } from "../googleCalendar.js";
 
+import { driveErro } from "../googleDrive.js";
+import { copiarArquivosParaDrive, faltamNoDrive } from "../relatorios.js";
 import { sincronizarPendentes } from "../calendarioSync.js";
 import { isoDeHoje } from "../tarefasAgendadas.js";
 
 const router = Router();
 
 router.get("/status", (req, res) => {
-  res.json({ apple: appleAtivo(), google: googleConectado(), googleConfigurado: googleAtivo() });
+  res.json({ apple: appleAtivo(), google: googleConectado(), googleConfigurado: googleAtivo(), drive: driveAutorizado(), driveFaltam: faltamNoDrive(), driveErro: driveErro() });
 });
 
 // Abre a tela de consentimento do Google (o doutor precisa clicar e autorizar uma vez).
@@ -21,14 +23,19 @@ router.get("/google/conectar", (req, res) => {
 
 // O Google chama esta rota de volta depois que o doutor autoriza (ou cancela).
 router.get("/google/callback", async (req, res) => {
-  const { code, error } = req.query;
+  const { code, error, state } = req.query;
   if (error) {
     return res.send(paginaResultado("Conexão cancelada.", "Você pode fechar esta janela e tentar de novo quando quiser."));
   }
   try {
-    await concluirAutorizacao(code);
+    await concluirAutorizacao(code, state);
     sincronizarPendentes(isoDeHoje());
-    res.send(paginaResultado("Google Calendar conectado! 🎉", "Pode fechar esta janela e voltar para a Bella."));
+    copiarArquivosParaDrive();
+    res.send(
+      driveAutorizado()
+        ? paginaResultado("Google conectado", "Seus relatórios serão salvos na pasta “Bella – Relatórios” do seu Drive. Pode fechar esta janela.")
+        : paginaResultado("Falta o Google Drive", "A agenda foi conectada, mas a permissão do Drive não foi marcada. Volte à Bella, toque em Conectar e marque todas as caixas.")
+    );
   } catch (erro) {
     res.status(500).send(paginaResultado("Não consegui conectar.", erro.message));
   }

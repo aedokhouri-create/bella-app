@@ -1650,7 +1650,7 @@ function PainelBackup({ fechar, abrirSobre }) {
 
         <hr className="separador" />
 
-        <strong>📅 Calendário automático</strong>
+        <strong>Calendário e Google Drive</strong>
         {calStatus ? (
           <ul className="lista-status-calendario">
             <li>
@@ -1659,6 +1659,10 @@ function PainelBackup({ fechar, abrirSobre }) {
             </li>
             <li>
               {calStatus.google ? "🟢" : "⚪️"} Google Calendar — {calStatus.google ? "conectado" : "não conectado"}
+            </li>
+            <li>
+              {calStatus.drive ? "🟢" : "⚪️"} Relatórios no Google Drive —{" "}
+              {!calStatus.drive ? "não conectado" : calStatus.driveFaltam ? `faltam ${calStatus.driveFaltam} para salvar` : "todos salvos"}
             </li>
           </ul>
         ) : (
@@ -1670,13 +1674,14 @@ function PainelBackup({ fechar, abrirSobre }) {
             tarefa e conta com data passa a aparecer sozinha no Calendário do iPhone.
           </p>
         )}
-        {calStatus && calStatus.googleConfigurado && !calStatus.google && (
+        {calStatus?.drive && calStatus.driveErro && <p className="erro">{calStatus.driveErro}</p>}
+        {calStatus && calStatus.googleConfigurado && (!calStatus.google || !calStatus.drive || calStatus.driveErro) && (
           <a className="btn-principal btn-baixar" href="/api/calendario/google/conectar">
-            🔗 Conectar Google Calendar
+            Conectar Google (agenda e Drive)
           </a>
         )}
         {calStatus && !calStatus.googleConfigurado && (
-          <p className="dica">Google Calendar ainda não foi configurado no servidor.</p>
+          <p className="dica">O Google (agenda e Drive) ainda não foi configurado no servidor.</p>
         )}
 
         <hr className="separador" />

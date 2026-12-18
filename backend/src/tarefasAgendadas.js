@@ -10,7 +10,7 @@ import { listarTarefas, listarContas, avancarTarefasRecorrentes, apagarTarefasCo
 import { listarCirurgiasDoDia } from "./cmot.js";
 import { listarContasJatai } from "./jatai.js";
 import { enviarLembretes } from "./lembretes.js";
-import { copiarArquivosParaNuvem } from "./relatorios.js";
+import { copiarArquivosParaNuvem, copiarArquivosParaDrive } from "./relatorios.js";
 import { sincronizarPendentes } from "./calendarioSync.js";
 import { gerarCopiaDoBanco, apagarCopia, backupParaNuvem, nuvemAtiva } from "./backupBanco.js";
 
@@ -163,6 +163,7 @@ export function iniciarTarefasAgendadas() {
     apagarTarefasConcluidasAntigas(isoDeHoje());
     sincronizarPendentes(isoDeHoje());
     copiarArquivosParaNuvem();
+    copiarArquivosParaDrive();
   }
   manutencaoDiaria();
   cron.schedule("5 0 * * *", manutencaoDiaria, { timezone: FUSO });

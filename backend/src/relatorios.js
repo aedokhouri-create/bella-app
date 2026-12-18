@@ -6,6 +6,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import db from "./db.js";
 import { nuvemAtiva, enviarArquivoNuvem } from "./backupBanco.js";
+import { driveAutorizado } from "./googleCalendar.js";
+import { enviarAoDrive, registrarErroDrive } from "./googleDrive.js";
 
 const DIR = path.join(process.env.DATA_DIR || "./data", "relatorios");
 fs.mkdirSync(DIR, { recursive: true });
@@ -62,6 +64,10 @@ db.exec(`
     criado_em TEXT DEFAULT (datetime('now'))
   );
 `);
+
+if (!db.prepare("PRAGMA table_info(relatorio_arquivos)").all().some((c) => c.name === "drive_id")) {
+  db.exec("ALTER TABLE relatorio_arquivos ADD COLUMN drive_id TEXT");
+}
 
 const CAMPOS = ["data", "paciente", "convenio", "tipo", "assunto", "medico", "enviado_para", "situacao", "proximo_passo", "local_arquivo"];
 
@@ -144,6 +150,7 @@ export function guardarArquivo(relatorioId, nome, buffer) {
     .prepare("INSERT INTO relatorio_arquivos (relatorio_id, nome, arquivo, tamanho) VALUES (?, ?, ?, ?)")
     .run(relatorioId, path.basename(String(nome)).slice(0, 180), arquivo, buffer.length);
   copiarArquivosParaNuvem();
+  copiarArquivosParaDrive();
   return db.prepare("SELECT id, nome, tamanho, criado_em FROM relatorio_arquivos WHERE id = ?").get(info.lastInsertRowid);
 }
 
@@ -191,5 +198,42 @@ export async function copiarArquivosParaNuvem() {
     console.error("[relatórios] cópia para a nuvem falhou:", erro.message);
   } finally {
     copiando = false;
+  }
+}
+
+export const faltamNoDrive = () => db.prepare("SELECT COUNT(*) n FROM relatorio_arquivos WHERE drive_id IS NULL").get().n;
+
+// Salva no Google Drive o que ainda não está lá. Roda a cada arquivo novo, ao
+// conectar o Google e toda madrugada. Apagar na Bella não apaga a cópia do Drive.
+let noDrive = false;
+let driveDeNovo = false;
+export async function copiarArquivosParaDrive() {
+  if (!driveAutorizado()) return;
+  if (noDrive) {
+    driveDeNovo = true;
+    return;
+  }
+  noDrive = true;
+  try {
+    do {
+      driveDeNovo = false;
+      const lista = db
+        .prepare("SELECT a.id, a.nome, a.arquivo, r.paciente FROM relatorio_arquivos a JOIN relatorios r ON r.id = a.relatorio_id WHERE a.drive_id IS NULL ORDER BY a.id")
+        .all()
+        .filter((a) => fs.existsSync(path.join(DIR, a.arquivo)))
+        .map((a) => ({
+          id: a.id,
+          nome: a.nome.toLowerCase().includes(a.paciente.toLowerCase()) ? a.nome : `${a.paciente} – ${a.nome}`,
+          tipo: TIPOS_ARQUIVO[extensaoDe(a.arquivo)],
+          ler: () => fs.readFileSync(path.join(DIR, a.arquivo)),
+        }));
+      await enviarAoDrive(lista, (a, driveId) => db.prepare("UPDATE relatorio_arquivos SET drive_id = ? WHERE id = ?").run(driveId, a.id));
+    } while (driveDeNovo);
+    registrarErroDrive("");
+  } catch (erro) {
+    console.error("[relatórios] cópia para o Google Drive falhou:", erro.message);
+    registrarErroDrive(/invalid_grant/.test(erro.message) ? "A autorização do Google venceu. Conecte de novo." : "A última cópia falhou. A Bella tenta de novo no próximo arquivo e toda madrugada.");
+  } finally {
+    noDrive = false;
   }
 }
