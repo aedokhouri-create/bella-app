@@ -34,7 +34,7 @@ const hoje = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bahia" 
 export async function abrirArquivo(arquivo, compartilhar) {
   try {
     const blob = await baixarArquivoRelatorio(arquivo.id);
-    const word = /\.docx?$/i.test(arquivo.nome);
+    const word = /\.(docx?|pptx)$/i.test(arquivo.nome); // o navegador não abre: vai para o app certo
     const file = new File([blob], arquivo.nome, { type: blob.type });
     if ((compartilhar || word) && navigator.canShare?.({ files: [file] })) {
       try {

@@ -145,7 +145,7 @@ export default function App() {
   const contasPendentes = contas.filter((c) => c.status !== "pago").length;
 
   return (
-    <div className={"app" + (aba === "conversa" && estadoBella === "inicio" ? " na-capa" : "")}>
+    <div className={"app" + (aba === "conversa" && estadoBella === "inicio" ? " na-capa" : "") + (aba === "conversa" && estadoBella === "falando" ? " com-presenca" : "")}>
       <header className="topo">
         <button
           type="button"

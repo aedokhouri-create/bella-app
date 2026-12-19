@@ -31,6 +31,7 @@ export const TIPOS_ARQUIVO = {
   pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   doc: "application/msword",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   png: "image/png",
@@ -141,7 +142,7 @@ const extensaoDe = (nome) => path.extname(String(nome || "")).slice(1).toLowerCa
 
 export function guardarArquivo(relatorioId, nome, buffer) {
   const ext = extensaoDe(nome);
-  if (!TIPOS_ARQUIVO[ext]) throw new Error("Só aceito PDF, Word ou foto.");
+  if (!TIPOS_ARQUIVO[ext]) throw new Error("Só aceito PDF, Word, PowerPoint ou foto.");
   if (!buffer?.length) throw new Error("O arquivo está vazio.");
   if (!db.prepare("SELECT 1 FROM relatorios WHERE id = ?").get(relatorioId)) throw new Error("Relatório não encontrado.");
   const arquivo = `${crypto.randomUUID()}.${ext}`;

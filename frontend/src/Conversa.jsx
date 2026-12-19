@@ -350,6 +350,9 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
   );
 }
 
+const ehImagem = (d) => /\.png$/i.test(d.nome);
+const tipoArquivo = (nome) => ({ docx: "Word", pptx: "PowerPoint", png: "Imagem" })[nome.split(".").pop().toLowerCase()] || "PDF";
+
 function Mensagem({ m, irPara }) {
   const fotos = m.anexos?.filter((a) => a.mini) || [];
   const outros = m.anexos?.filter((a) => !a.mini) || [];
@@ -368,11 +371,12 @@ function Mensagem({ m, irPara }) {
           <a key={d.id} className="btn-documento" href={d.url} download>Baixar "{d.titulo}" (Word)</a>
         ) : (
           <div key={d.id} className="doc-cartao">
+            {ehImagem(d) && <img className="doc-imagem" src={`/api/relatorios/arquivos/${d.id}`} alt={d.titulo} onClick={() => abrirArquivo(d)} />}
             <button type="button" className="doc-nome" onClick={() => abrirArquivo(d)}>
-              <Icone nome="relatorios" tamanho={28} />
+              {!ehImagem(d) && <Icone nome="relatorios" tamanho={28} />}
               <span>
                 <strong>{d.nome.replace(/\.\w+$/, "")}</strong>
-                <small>{/\.docx?$/i.test(d.nome) ? "Word" : "PDF"}, guardado em Relatórios</small>
+                <small>{tipoArquivo(d.nome)}, em Relatórios</small>
               </span>
             </button>
             <div className="doc-acoes">
@@ -418,6 +422,11 @@ function Mensagem({ m, irPara }) {
       ))}
       {m.memorias?.map((x) => <div key={x.id} className="chip-tarefa chip-memoria">Vou lembrar: {x.conteudo}</div>)}
       {m.modelos?.map((x) => <div key={x.id} className="chip-tarefa chip-memoria">Modelo salvo: {x.nome}</div>)}
+      {m.fontes?.length > 0 && (
+        <div className="fontes">
+          Fontes: {m.fontes.map((f) => <a key={f.url} href={f.url} target="_blank" rel="noreferrer">{f.titulo}</a>)}
+        </div>
+      )}
       {m.role === "assistant" && m.text && (
         <button type="button" className="btn-ouvir" onClick={() => {
           liberarSom();
