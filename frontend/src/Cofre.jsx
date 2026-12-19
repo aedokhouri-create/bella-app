@@ -146,7 +146,7 @@ function Porta({ estado, abrir, aoCriarChave }) {
       <span className="cofre-marca"><Icone nome="cofre" tamanho={44} /></span>
       <h2>{{ pin: "Cofre", criar: "Criar seu cofre", esqueci: "Esqueci o PIN" }[modo]}</h2>
       <p className="dica">
-        {{ pin: "Digite seu PIN para abrir.", criar: "Crie um PIN. Só você consegue abrir.", esqueci: "Digite a chave de recuperação que você anotou no papel e escolha um PIN novo." }[modo]}
+        {{ pin: "Digite seu PIN para abrir.", criar: "Crie um PIN. Só você consegue abrir.", esqueci: "Cole a chave de recuperação que você guardou e escolha um PIN novo." }[modo]}
       </p>
       <form onSubmit={enviar} className="form-pin">
         {modo === "esqueci" && (
@@ -165,13 +165,15 @@ function Porta({ estado, abrir, aoCriarChave }) {
 
 function ChaveNova({ codigo, pronto }) {
   const [anotei, setAnotei] = useState(false);
+  const [copiado, setCopiado] = useState(false);
   return (
     <div className="cofre-lock cofre-chave">
       <h2>Sua chave de recuperação</h2>
-      <p>Se um dia você esquecer o PIN, <strong>só este código abre o cofre</strong>. Anote no papel e guarde em lugar seguro.</p>
+      <p>Se um dia você esquecer o PIN, <strong>só este código abre o cofre</strong>. Guarde no aplicativo Senhas do iPhone, que abre com o seu rosto.</p>
       <p className="codigo" aria-label="Chave de recuperação">{codigo}</p>
-      <p className="dica">Ele não aparece de novo. Se você já tinha uma chave, a antiga deixou de valer: jogue fora.</p>
-      <label className="marcar"><input type="checkbox" checked={anotei} onChange={(e) => setAnotei(e.target.checked)} /> Anotei no papel</label>
+      <button type="button" className="btn-secundario" onClick={() => navigator.clipboard.writeText(codigo).then(() => setCopiado(true)).catch(() => alert("Não consegui copiar. Toque e segure no código."))}>{copiado ? "Copiado" : "Copiar o código"}</button>
+      <p className="dica">Não mande por WhatsApp nem e-mail. Ele não aparece de novo, mas com o PIN você cria outro quando quiser. Se você já tinha uma chave, a antiga deixou de valer.</p>
+      <label className="marcar"><input type="checkbox" checked={anotei} onChange={(e) => setAnotei(e.target.checked)} /> Já guardei</label>
       <button type="button" className="btn-principal" disabled={!anotei} onClick={pronto}>Continuar</button>
     </div>
   );
@@ -197,7 +199,7 @@ function Aberto({ pin, setPin, notas, setNotas, estado, trancar, setCodigo, reca
   const pastaAbertaNome = pasta && semIcone(pasta);
 
   async function novaChave() {
-    if (estado.recuperacao && !confirm("Criar uma chave nova? A que você anotou antes deixa de valer.")) return;
+    if (estado.recuperacao && !confirm("Criar uma chave nova? A que você guardou antes deixa de valer.")) return;
     try {
       setCodigo((await cofreNovaRecuperacao(pin)).codigo);
     } catch (e) {
