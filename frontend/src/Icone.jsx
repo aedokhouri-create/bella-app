@@ -18,6 +18,10 @@ const TRACOS = {
   fechar: "M6 6l12 12M18 6 6 18",
   mais: "M12 5v14M5 12h14",
   receita: "M5 3h14v18H5zM12 8v8M8 12h8",
+  copiar: "M9 9h11v11H9zM5 15H4V4h11v1",
+  colar: "M8 5H5v16h14V5h-3M9 3h6v4H9zM12 11v6M9.5 14.5 12 17l2.5-2.5",
+  lista: "M4 7l1.5 1.5L8 6M4 16l1.5 1.5L8 15M12 7h8M12 17h8",
+  certo: "M5 13l4 4L19 7",
   lixo: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
 };
 

@@ -7,6 +7,7 @@ import {
 import { prepararDocumento } from "./fotos.js";
 import { criarZip } from "./zip.js";
 import Icone from "./Icone.jsx";
+import { BotaoColar, BotaoCopiar, EscolherPartes, dividir } from "./Trechos.jsx";
 
 const PASTAS = [
   "🏥 Hospitais & Sistemas Médicos", "🏛️ Governo & Conselhos", "💰 Financeiro & Bancos", "📱 Apps & Tecnologia",
@@ -22,6 +23,15 @@ const OCIOSO_MS = 5 * 60 * 1000;
 
 // Texto ainda não salvo: se ele trocar de aba no meio, está aqui ao voltar. Só na memória, nunca gravado no aparelho.
 let rascunho = null;
+
+// Texto vindo da conversa: abre como anotação nova depois do PIN. Se já há uma por salvar, entra no fim dela.
+export function levarAoCofre(texto) {
+  if (rascunho) rascunho = { ...rascunho, conteudo: [rascunho.conteudo, texto].filter(Boolean).join("\n\n") };
+  else {
+    const linha = texto.split("\n")[0].replace(/^[\s\-•*\d.)]+/, "").trim();
+    rascunho = { titulo: linha.length > 60 ? linha.slice(0, 60).replace(/\s+\S*$/, "") + "…" : linha, conteudo: texto, categoria: "" };
+  }
+}
 
 const semIcone = (c) => (/^\p{Extended_Pictographic}/u.test(c) ? c.slice(c.indexOf(" ") + 1) : c);
 const icone = (c) => (/^\p{Extended_Pictographic}/u.test(c) ? c.slice(0, c.indexOf(" ")) : "📁");
@@ -386,10 +396,12 @@ function FormNota({ pin, inicial, pastas, salvou, cancelar }) {
   const [arquivos, setArquivos] = useState(inicial.arquivos || []);
   const [erro, setErro] = useState("");
   const [indo, setIndo] = useState("");
+  const [recuperado] = useState(() => !!rascunho); // veio da conversa ou de antes: sair sem salvar perde texto
+  const textoRef = useRef(null);
   const salvo = useRef(null); // já gravada, faltando só algum arquivo
   useEffect(() => { rascunho = { ...f, ...(doc ? {} : { tipo_doc: null }), arquivos }; }, [f, arquivos]);
   const campo = (c) => ({ value: f[c], onChange: (e) => { const v = e.target.value; setF((x) => ({ ...x, [c]: v })); } });
-  const mudou = ["titulo", "conteudo", "categoria", "validade"].some((c) => f[c] !== (inicial[c] ?? "")) || arquivos.length > 0;
+  const mudou = recuperado || ["titulo", "conteudo", "categoria", "validade"].some((c) => f[c] !== (inicial[c] ?? "")) || arquivos.length > 0;
 
   async function escolher(e) {
     const lista = Array.from(e.target.files || []);
@@ -455,7 +467,11 @@ function FormNota({ pin, inicial, pastas, salvou, cancelar }) {
           </label>
         )}
         {f.categoria === "+" && <label className="campo">Nome da pasta<input {...campo("novaPasta")} value={f.novaPasta || ""} /></label>}
-        <label className="campo">{doc ? "Observações (número, apólice, telefone do seguro)" : "Texto"}<textarea rows={doc ? 4 : 14} {...campo("conteudo")} /></label>
+        <label className="campo">{doc ? "Observações (número, apólice, telefone do seguro)" : "Texto"}<textarea ref={textoRef} rows={doc ? 4 : 14} {...campo("conteudo")} /></label>
+        <div className="msg-acoes cofre-colar">
+          <BotaoColar campo={textoRef} valor={f.conteudo} aoMudar={(t) => setF((x) => ({ ...x, conteudo: t }))} />
+          {f.conteudo && <BotaoCopiar texto={f.conteudo} />}
+        </div>
         {arquivos.map((a, i) => (
           <div key={i} className="cofre-arquivo"><span>{a.nomeOriginal}</span><button type="button" className="icone-btn" aria-label={`Tirar ${a.nomeOriginal}`} onClick={() => setArquivos(arquivos.filter((_, k) => k !== i))}><Icone nome="fechar" tamanho={18} /></button></div>
         ))}
@@ -470,7 +486,7 @@ function FormNota({ pin, inicial, pastas, salvou, cancelar }) {
 function VerNota({ pin, nota, voltar, editar, apagou, mudou }) {
   const [arquivos, setArquivos] = useState(null); // [{ id, nome_original, tipo_mime, url?, file? }]
   const [versoes, setVersoes] = useState(null);
-  const [copiado, setCopiado] = useState(false);
+  const [partes, setPartes] = useState(false);
   const [erro, setErro] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [grande, setGrande] = useState(null);
@@ -550,13 +566,15 @@ function VerNota({ pin, nota, voltar, editar, apagou, mudou }) {
         {erro && <p className="erro" role="alert">{erro}</p>}
         <div className="cofre-acoes">
           {todos && arquivos.length > 1 && <button type="button" className="btn-principal" onClick={() => entregar(arquivos.map((a) => a.file))}>Enviar todos os arquivos</button>}
-          {nota.conteudo && <button type="button" className="btn-secundario" onClick={tentar(async () => { await navigator.clipboard.writeText(nota.conteudo); setCopiado(true); setTimeout(() => setCopiado(false), 2000); })}>{copiado ? "Copiado" : "Copiar o texto"}</button>}
+          {nota.conteudo && <BotaoCopiar texto={nota.conteudo} className="btn-secundario" rotulo="Copiar o texto" />}
+          {dividir(nota.conteudo).length > 1 && <button type="button" className="btn-secundario" onClick={() => setPartes(true)}>Copiar só uma parte</button>}
           <label className="btn-secundario anexar">{enviando ? "Guardando…" : "Adicionar foto ou PDF"}<input type="file" accept="image/*,.pdf" multiple hidden disabled={enviando} onChange={anexar} /></label>
           {!nota.defeito && <button type="button" className="link-cofre" onClick={tentar(async () => setVersoes(await cofreVersoes(pin, nota.id)))}>Versões anteriores</button>}
           <button type="button" className="link-cofre perigo" onClick={apagarNota}>Apagar</button>
         </div>
       </div>
       {grande && <button type="button" className="cofre-grande" onClick={() => setGrande(null)} aria-label="Fechar foto"><img src={grande.url} alt={grande.nome_original || "Foto"} /></button>}
+      {partes && <EscolherPartes blocos={[{ texto: nota.conteudo }]} fechar={() => setPartes(false)} />}
       {versoes && (
         <Janela titulo="Versões anteriores" fechar={() => setVersoes(null)}>
           {!versoes.length && <p className="dica">Você ainda não mudou esta anotação. Quando mudar, o texto de antes fica guardado aqui.</p>}

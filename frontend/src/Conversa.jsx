@@ -7,6 +7,8 @@ import { abrirArquivo } from "./Relatorios.jsx";
 import { isoDe, formatarData } from "./App.jsx";
 import MeuDia from "./MeuDia.jsx";
 import Icone from "./Icone.jsx";
+import { BotaoColar, BotaoCopiar, EscolherPartes, dividir } from "./Trechos.jsx";
+import { levarAoCofre } from "./Cofre.jsx";
 import BellaViva from "./BellaViva.jsx";
 import { visualDoDia } from "./visual.js";
 
@@ -45,6 +47,7 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
   const [falando, setFalando] = useState(false);
   const [maosLivres, setMaosLivres] = useState(false);
   const [aviso, setAviso] = useState("");
+  const [partesDe, setPartesDe] = useState(null); // mensagem aberta para escolher partes
   const fimRef = useRef(null);
   const recogRef = useRef(null);
   const maosLivresRef = useRef(false);
@@ -223,6 +226,11 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
     if (!ligar) pararDitado();
   }
 
+  const guardarNoCofre = (t) => {
+    levarAoCofre(t);
+    setPartesDe(null);
+    irPara("cofre");
+  };
   const comecar = (frase) => {
     setTexto(frase);
     textoRef.current?.focus();
@@ -262,7 +270,7 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
           </div>
         )}
         {mensagens.map((m, i) => (
-          <Mensagem key={i} m={m} irPara={irPara} />
+          <Mensagem key={i} m={m} irPara={irPara} escolher={() => setPartesDe(m)} guardar={guardarNoCofre} />
         ))}
         {ocupado && (
           <div className="pensando" role="status">
@@ -271,6 +279,15 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
         )}
         <div ref={fimRef} />
       </div>
+
+      {partesDe && (
+        <EscolherPartes
+          blocos={[{ texto: partesDe.text }]}
+          tudo={mensagens.filter((m) => m.text).map((m) => ({ quem: m.role === "user" ? "Você" : "Bella", texto: m.text }))}
+          fechar={() => setPartesDe(null)}
+          guardar={guardarNoCofre}
+        />
+      )}
 
       <form
         className={"barra" + (ouvindo ? " ouvindo" : "")}
@@ -319,6 +336,7 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
           <button type="button" className={"acao" + (ouvindo ? " gravando" : "")} onClick={() => (ouvindo ? pararDitado() : ouvir())} disabled={ocupado}>
             <Icone nome="mic" /> {ouvindo ? "Parar" : "Falar"}
           </button>
+          <BotaoColar campo={textoRef} valor={texto} aoMudar={(t) => { if (ouvindo) pararDitado(); setTexto(t); }} className="icone-btn" soIcone />
           <span className="espaco" />
           <button
             type="button"
@@ -353,7 +371,7 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
 const ehImagem = (d) => /\.png$/i.test(d.nome);
 const tipoArquivo = (nome) => ({ docx: "Word", pptx: "PowerPoint", png: "Imagem" })[nome.split(".").pop().toLowerCase()] || "PDF";
 
-function Mensagem({ m, irPara }) {
+function Mensagem({ m, irPara, escolher, guardar }) {
   const fotos = m.anexos?.filter((a) => a.mini) || [];
   const outros = m.anexos?.filter((a) => !a.mini) || [];
   return (
@@ -427,13 +445,21 @@ function Mensagem({ m, irPara }) {
           Fontes: {m.fontes.map((f) => <a key={f.url} href={f.url} target="_blank" rel="noreferrer">{f.titulo}</a>)}
         </div>
       )}
-      {m.role === "assistant" && m.text && (
-        <button type="button" className="btn-ouvir" onClick={() => {
-          liberarSom();
-          falar(m.text);
-        }}>
-          <Icone nome="som" tamanho={16} /> Ouvir
-        </button>
+      {m.text && (m.role === "assistant" || m.text.length > 60) && (
+        <div className="msg-acoes">
+          {m.role === "assistant" && (
+            <button type="button" className="btn-ouvir" onClick={() => {
+              liberarSom();
+              falar(m.text);
+            }}>
+              <Icone nome="som" tamanho={16} /> Ouvir
+            </button>
+          )}
+          <BotaoCopiar texto={m.text} />
+          {dividir(m.text).length > 1
+            ? <button type="button" className="btn-ouvir" onClick={escolher}><Icone nome="lista" tamanho={16} /> Escolher partes</button>
+            : m.role === "assistant" && m.text.length > 60 && <button type="button" className="btn-ouvir" onClick={() => guardar(m.text)}><Icone nome="cofre" tamanho={16} /> Guardar no cofre</button>}
+        </div>
       )}
     </div>
   );

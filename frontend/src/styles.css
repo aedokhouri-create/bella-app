@@ -797,3 +797,23 @@ button.cofre-linha { cursor: pointer; }
 .cal-item.google { border-left-color: #8e5bd0; }
 .cal-textos .google { background: rgba(142, 91, 208, 0.16); color: var(--texto); }
 .cal-item-meta { flex-wrap: wrap; overflow-wrap: anywhere; }
+
+/* Copiar e colar por partes */
+.msg-acoes { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.msg-acoes .btn-ouvir { min-height: 40px; }
+.balao.user .msg-acoes { justify-content: flex-end; }
+.cofre-colar { margin-top: -8px; }
+.cofre-colar .btn-ouvir { font-size: 16px; color: var(--destaque); min-height: 44px; }
+.btn-secundario svg { vertical-align: -3px; }
+.partes { display: flex !important; flex-direction: column; max-height: 88dvh; overflow: hidden !important; }
+.partes-opcoes { display: flex; flex-wrap: wrap; justify-content: space-between; }
+.partes-lista { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.partes-lista small { display: block; margin: 8px 2px 4px; color: var(--cinza); font-size: 14px; }
+.partes-lista button { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 48px; padding: 12px; text-align: left; font: inherit; font-size: 16px; line-height: 1.45; color: var(--texto); background: var(--bg); border: 1px solid var(--borda); border-radius: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.partes-lista button.sel { border-color: var(--destaque); box-shadow: inset 0 0 0 1px var(--destaque); }
+.partes-caixa { flex: 0 0 22px; height: 22px; display: flex; align-items: center; justify-content: center; border: 1.5px solid var(--cinza); border-radius: 6px; }
+.sel .partes-caixa { border-color: var(--destaque); color: var(--destaque); }
+.partes-acoes { display: flex; gap: 10px; padding-top: 12px; }
+.partes-acoes button { flex: 1; margin: 0; }
+.barra-acoes .enviar, .barra-acoes .icone-btn { flex-shrink: 0; }
+@media (max-width: 420px) { .barra-acoes .acao { padding: 0 12px 0 9px; gap: 5px; margin-right: 4px; } }
