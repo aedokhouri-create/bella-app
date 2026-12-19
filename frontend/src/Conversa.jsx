@@ -113,7 +113,7 @@ export default function Conversa({ ttsOn, aposCriarTarefa, aposCriarConta, pedid
       if (ttsRef.current) falar(reply, depois);
       else depois();
       if (resto.tarefas?.length) aposCriarTarefa();
-      if (resto.contas?.length) aposCriarConta();
+      if (resto.contas?.length || resto.contasMudaram) aposCriarConta();
     } catch (e) {
       setMensagens((m) => [...m, { role: "assistant", text: e.message || "Não consegui responder agora. Tente de novo." }]);
     } finally {

@@ -91,6 +91,22 @@ db.exec(`
 {
   const cols = db.prepare("PRAGMA table_info(notas_secretas)").all().map((c) => c.name);
   if (!cols.includes("categoria")) db.exec("ALTER TABLE notas_secretas ADD COLUMN categoria TEXT");
+  // Lixeira: apagar só marca. Nada do cofre some sozinho.
+  if (!cols.includes("apagada_em")) db.exec("ALTER TABLE notas_secretas ADD COLUMN apagada_em TEXT");
+  // Documentos (CNH, diploma, seguro...): tipo e validade ficam fora da cifra para o aviso de vencimento funcionar.
+  if (!cols.includes("tipo_doc")) db.exec("ALTER TABLE notas_secretas ADD COLUMN tipo_doc TEXT");
+  if (!cols.includes("validade")) db.exec("ALTER TABLE notas_secretas ADD COLUMN validade TEXT");
+  const arq = db.prepare("PRAGMA table_info(cofre_arquivos)").all().map((c) => c.name);
+  if (!arq.includes("apagado_em")) db.exec("ALTER TABLE cofre_arquivos ADD COLUMN apagado_em TEXT");
+  // Cada vez que uma anotação muda, a versão anterior fica guardada (cifrada do mesmo jeito).
+  db.exec(`CREATE TABLE IF NOT EXISTS cofre_versoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nota_id INTEGER NOT NULL REFERENCES notas_secretas(id) ON DELETE CASCADE,
+    titulo TEXT NOT NULL,
+    conteudo TEXT,
+    categoria TEXT,
+    criado_em TEXT DEFAULT (datetime('now'))
+  )`);
 }
 
 // Migração segura: colunas de sincronização com Calendário da Apple/Google.
@@ -129,14 +145,14 @@ export function listarNotas() {
     .prepare("SELECT * FROM notas_secretas ORDER BY (categoria IS NULL), categoria COLLATE NOCASE, id DESC")
     .all();
 }
-export function criarNota({ titulo, conteudo, categoria }) {
+export function criarNota({ titulo, conteudo, categoria, tipo_doc, validade }) {
   const info = db
-    .prepare("INSERT INTO notas_secretas (titulo, conteudo, categoria) VALUES (?, ?, ?)")
-    .run(titulo, conteudo || null, categoria || null);
+    .prepare("INSERT INTO notas_secretas (titulo, conteudo, categoria, tipo_doc, validade) VALUES (?, ?, ?, ?, ?)")
+    .run(titulo, conteudo || null, categoria || null, tipo_doc || null, validade || null);
   return db.prepare("SELECT * FROM notas_secretas WHERE id = ?").get(info.lastInsertRowid);
 }
 export function atualizarNota(id, campos) {
-  const permitidos = ["titulo", "conteudo", "categoria"];
+  const permitidos = ["titulo", "conteudo", "categoria", "tipo_doc", "validade"];
   const sets = [];
   const valores = {};
   for (const c of permitidos) {
@@ -149,14 +165,25 @@ export function atualizarNota(id, campos) {
   valores.id = id;
   db.prepare(`UPDATE notas_secretas SET ${sets.join(", ")} WHERE id = @id`).run(valores);
 }
-export function apagarNota(id) {
-  db.prepare("DELETE FROM notas_secretas WHERE id = ?").run(id);
+export const documentosComValidade = () =>
+  db.prepare("SELECT id, tipo_doc, validade FROM notas_secretas WHERE tipo_doc IS NOT NULL AND validade IS NOT NULL AND apagada_em IS NULL ORDER BY validade").all();
+export const buscarNota = (id) => db.prepare("SELECT * FROM notas_secretas WHERE id = ?").get(id);
+export const moverNotaLixeira = (id) => db.prepare("UPDATE notas_secretas SET apagada_em = datetime('now') WHERE id = ? AND apagada_em IS NULL").run(id).changes;
+export const restaurarNota = (id) => db.prepare("UPDATE notas_secretas SET apagada_em = NULL WHERE id = ?").run(id).changes;
+// De vez: só alcança o que já está na lixeira.
+export const apagarNota = (id) => db.prepare("DELETE FROM notas_secretas WHERE id = ? AND apagada_em IS NOT NULL").run(id).changes;
+export const listarVersoes = (notaId) => db.prepare("SELECT * FROM cofre_versoes WHERE nota_id = ? ORDER BY id DESC").all(notaId);
+export const listarTodasVersoes = () => db.prepare("SELECT * FROM cofre_versoes").all();
+export const atualizarVersao = (id, { titulo, conteudo }) => db.prepare("UPDATE cofre_versoes SET titulo = ?, conteudo = ? WHERE id = ?").run(titulo, conteudo, id);
+export function guardarVersao(n) {
+  db.prepare("INSERT INTO cofre_versoes (nota_id, titulo, conteudo, categoria) VALUES (?, ?, ?, ?)").run(n.id, n.titulo, n.conteudo, n.categoria);
+  db.prepare("DELETE FROM cofre_versoes WHERE nota_id = ? AND id NOT IN (SELECT id FROM cofre_versoes WHERE nota_id = ? ORDER BY id DESC LIMIT 30)").run(n.id, n.id);
 }
 
 /* ---------------- Arquivos anexados às notas do cofre ---------------- */
 export function listarArquivosNota(notaId) {
   return db
-    .prepare("SELECT id, nota_id, nome_original, tipo_mime, criado_em FROM cofre_arquivos WHERE nota_id = ? ORDER BY id")
+    .prepare("SELECT id, nota_id, nome_original, tipo_mime, criado_em FROM cofre_arquivos WHERE nota_id = ? AND apagado_em IS NULL ORDER BY id")
     .all(notaId);
 }
 // Igual à anterior, mas inclui o campo "dados" (criptografado) — só para uso
@@ -178,9 +205,11 @@ export function criarArquivoNota({ notaId, nomeOriginal, tipoMime, dados }) {
 export function buscarArquivo(id) {
   return db.prepare("SELECT * FROM cofre_arquivos WHERE id = ?").get(id);
 }
-export function apagarArquivo(id) {
-  db.prepare("DELETE FROM cofre_arquivos WHERE id = ?").run(id);
-}
+export const moverArquivoLixeira = (id) => db.prepare("UPDATE cofre_arquivos SET apagado_em = datetime('now') WHERE id = ?").run(id).changes;
+export const restaurarArquivo = (id) => db.prepare("UPDATE cofre_arquivos SET apagado_em = NULL WHERE id = ?").run(id).changes;
+export const apagarArquivo = (id) => db.prepare("DELETE FROM cofre_arquivos WHERE id = ? AND apagado_em IS NOT NULL").run(id).changes;
+export const listarArquivosLixeira = () =>
+  db.prepare("SELECT a.id, a.nota_id, a.nome_original, a.apagado_em FROM cofre_arquivos a JOIN notas_secretas n ON n.id = a.nota_id WHERE a.apagado_em IS NOT NULL AND n.apagada_em IS NULL ORDER BY a.apagado_em DESC").all();
 
 /* ---------------- Memória de longo prazo da Bella ---------------- */
 export function listarMemorias() {

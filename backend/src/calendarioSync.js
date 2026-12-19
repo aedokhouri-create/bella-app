@@ -145,3 +145,15 @@ export async function sincronizarPendentes(hoje) {
     enviando = false;
   }
 }
+
+// Leva para os calendários o que mudou numa conta que se repete.
+export async function sincronizarFixa({ novas, mudadas, removidas }) {
+  for (const c of removidas) {
+    removerContaApple(c);
+    removerContaGoogle(c);
+  }
+  for (const c of [...novas, ...mudadas]) {
+    await sincronizarContaApple(c);
+    await sincronizarContaGoogle(c);
+  }
+}

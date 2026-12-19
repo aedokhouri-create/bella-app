@@ -18,6 +18,7 @@ import {
 } from "./db.js";
 import { textoConsultaRelatorios, gerarEGuardarDocumento, gerarEGuardarReceita } from "./relatoriosIA.js";
 import { SITUACOES, atualizarRelatorio } from "./relatorios.js";
+import { FERRAMENTAS_FINANCAS, ehFinanca, executarFinanca } from "./financasIA.js";
 import { FERRAMENTAS_CRIACAO, ehCriacao, executarCriacao, guardarCriacoes } from "./criacoes.js";
 
 // Últimas fotos da conversa, só na memória e por 30 minutos: permite mandar a foto
@@ -45,7 +46,7 @@ const fotosValidas = () => (fotosRecentes = fotosRecentes.filter((f) => Date.now
 // Fotos de mensagens anteriores que a Bella deve ver de novo: as dos últimos 10
 // minutos sempre; as mais antigas só se o pedido parecer falar delas.
 function fotosDeAntes(message) {
-  const pedeFoto = /cirurgi|cadastr|registr|relat|laudo|receita|atestado|glosa|or[çc]amento|foto|imagem|documento|pdf|guia|artigo|tradu[zç]|resum|aula|prova|quest|cart[aã]o|convite|post\b|arte\b/i.test(message || "");
+  const pedeFoto = /cirurgi|cadastr|registr|relat|laudo|receita|atestado|glosa|or[çc]amento|foto|imagem|documento|pdf|fatura|boleto|guia|artigo|tradu[zç]|resum|aula|prova|quest|cart[aã]o|convite|post\b|arte\b/i.test(message || "");
   return fotosValidas().filter((f) => pedeFoto || Date.now() - f.em < 10 * 60 * 1000).slice(-6);
 }
 import { cadastrarCirurgiaNoCmot, enviarFotosDaCirurgia, buscarCirurgiasCmot, alterarCirurgiaCmot, listarCirurgiasDoDia } from "./cmot.js";
@@ -148,8 +149,8 @@ const ferramentaCriarContaPagar = {
   name: "criar_conta_pagar",
   description:
     "Cria uma conta a pagar/lembrete de pagamento quando a pessoa mencionar uma conta, boleto, " +
-    "fatura, imposto ou pagamento com data de vencimento (ex.: 'tenho que pagar o IPTU dia 10', " +
-    "'a fatura do cartão vence sexta'). Resolva datas relativas para uma data absoluta usando a " +
+    "fatura, imposto ou pagamento de UMA VEZ SÓ, com data de vencimento (ex.: 'tenho que pagar o IPTU dia 10', " +
+    "'o boleto vence sexta'). Conta que se repete todo mês ou todo ano é salvar_conta_fixa. Resolva datas relativas para uma data absoluta usando a " +
     "DATA DE HOJE informada no sistema.",
   input_schema: {
     type: "object",
@@ -626,13 +627,26 @@ function sistema(memorias = [], modelos = []) {
     "e profissional. Se não estiver claro qual usar, pergunte antes de chamar a " +
     "ferramenta, do jeito que uma pessoa perguntaria.\n\n" +
     "Quando ele mencionar uma conta a pagar, boleto, fatura, imposto ou seguro com uma " +
-    "data de vencimento, use a ferramenta criar_conta_pagar — não precisa avisar que vai " +
+    "data de vencimento, use a ferramenta criar_conta_pagar (ou salvar_conta_fixa, se ela se " +
+    "repete todo mês ou todo ano) — não precisa avisar que vai " +
     "usar uma ferramenta, apenas aja. Confirme depois em uma frase curta e natural " +
     "(ex.: 'Anotei — o IPTU vence dia 10' em vez de 'Conta criada com sucesso').\n\n" +
+    "FINANÇAS: você é a secretária que cuida das contas dele. Conta que se repete (luz, escola, " +
+    "condomínio, cartão, plano de saúde) entra UMA vez em salvar_conta_fixa, e o app recria e avisa " +
+    "sozinho todos os meses. Nunca diga que ele precisa repetir a conta no mês seguinte. Se ele " +
+    "disser o dia e não o valor, guarde sem valor. Se ele contar várias, guarde todas e devolva a " +
+    "lista curta para ele conferir. Conta antiga que estava como tarefa mensal pode virar conta fixa. " +
+    "Fatura de cartão com lançamentos: registrar_fatura, com todos os itens, e depois conte o total, " +
+    "o vencimento, as 3 categorias que mais pesaram e algo que mereça atenção (juros, cobrança " +
+    "repetida, assinatura, alta em relação ao mês anterior), sempre com números de consultar_gastos. " +
+    "Fale como quem ajuda, sem dar sermão sobre gasto e sem recomendar investimento. Você não tem " +
+    "acesso a banco e não faz pagamento: só anota, soma e avisa. Se ele mandar senha ou número " +
+    "completo de cartão, não repita e sugira guardar no Cofre.\n\n" +
     "Quando ele mandar fotos ou PDF JUNTO com um pedido, faça o que ele pediu usando todos os " +
     "anexos. Se as fotos parecerem ser de pacientes diferentes, confirme de quem é antes de gerar " +
     "qualquer coisa.\n\n" +
-    "Quando ele mandar uma foto sem pedir nada: se for um boleto, fatura, carnê ou conta com valor e " +
+    "Quando ele mandar uma foto ou PDF sem pedir nada: se for fatura de cartão com lançamentos, use " +
+    "registrar_fatura; se for um boleto, carnê ou conta com valor e " +
     "data de vencimento legíveis, leia os dados e use criar_conta_pagar sozinha, sem " +
     "perguntar — depois confirme em uma frase curta o que você cadastrou (título, valor " +
     "e vencimento), para ele conferir. Se a data ou o valor não estiverem legíveis, não " +
@@ -733,6 +747,7 @@ const FERRAMENTAS = [
   ferramentaSalvarMemoria,
   ferramentaSalvarModeloDocumento,
   ...FERRAMENTAS_CRIACAO,
+  ...FERRAMENTAS_FINANCAS,
   {
     type: "web_search_20250305",
     name: "web_search",
@@ -780,6 +795,7 @@ export async function conversar({ message, history, anexos: novos = [] }) {
   const messages = [...historicoParaMensagens(history), { role: "user", content: conteudoUsuario }];
   const tarefasCriadas = [];
   const contasCriadas = [];
+  let contasMudaram = false;
   const acoesWhatsApp = [];
   const documentosGerados = [];
   const cmotResultados = [];
@@ -793,7 +809,7 @@ export async function conversar({ message, history, anexos: novos = [] }) {
   // Conversa comum é rápida; documento médico merece mais cuidado. Olha também as
   // últimas mensagens, porque a foto costuma vir depois do pedido.
   const recente = [message, ...(history || []).slice(-4).map((m) => m.text)].join(" ");
-  const esforco = /relat[oó]rio|laudo|glosa|or[çc]amento|atestado|receita|cart[aã]o|convite|arte\b|post\b|aula|apresenta|prova|quest[oõ]es|artigo|tradu[zç]|resum|contrato|carta/i.test(recente) ? "medium" : "low";
+  const esforco = /relat[oó]rio|laudo|glosa|or[çc]amento|atestado|receita|cart[aã]o|convite|arte\b|post\b|aula|apresenta|prova|quest[oõ]es|artigo|tradu[zç]|resum|contrato|carta|fatura|gast[oe]|finan[cç]/i.test(recente) ? "medium" : "low";
 
   // Montado uma vez só: tem a hora dentro, e a IA recusa a conversa se o texto mudar no meio do trabalho.
   const instrucoes = sistema(memoriasAtuais, modelosAtuais);
@@ -824,7 +840,18 @@ export async function conversar({ message, history, anexos: novos = [] }) {
     for (const bloco of resp.content) {
       if (bloco.type !== "tool_use") continue;
 
-      if (ehCriacao(bloco.name)) {
+      if (ehFinanca(bloco.name)) {
+        let resultado;
+        try {
+          const r = executarFinanca(bloco.name, bloco.input);
+          if (r.contas) contasCriadas.push(...r.contas);
+          if (r.mudou) contasMudaram = true;
+          resultado = { content: r.texto };
+        } catch (err) {
+          resultado = { content: `Não deu certo: ${err.message}.`, is_error: true };
+        }
+        toolResults.push({ type: "tool_result", tool_use_id: bloco.id, ...resultado });
+      } else if (ehCriacao(bloco.name)) {
         let resultado;
         try {
           resultado = { content: await executarCriacao(bloco.name, bloco.input, { fotos: anexos, prontas: criacoes }) };
@@ -850,7 +877,7 @@ export async function conversar({ message, history, anexos: novos = [] }) {
           ...listarTarefas().filter((t) => t.status !== "concluida" && noPeriodo(t.data))
             .map((t) => `tarefa id ${t.id} — ${t.data || "sem data"} ${t.hora || ""} — ${t.titulo}`),
           ...listarContas().filter((c) => c.status !== "pago" && noPeriodo(c.vencimento))
-            .map((c) => `conta a pagar — vence ${c.vencimento} — ${c.titulo}${c.valor != null ? ` — R$ ${Number(c.valor).toFixed(2)}` : ""}`),
+            .map((c) => `conta a pagar id ${c.id} — vence ${c.vencimento} — ${c.titulo}${c.valor != null ? ` — R$ ${Number(c.valor).toFixed(2)}` : ""}`),
         ];
         toolResults.push({
           type: "tool_result",
@@ -884,7 +911,8 @@ export async function conversar({ message, history, anexos: novos = [] }) {
           is_error: !tarefa,
         });
       } else if (bloco.name === "criar_conta_pagar") {
-        const conta = criarConta(bloco.input);
+        const igual = listarContas().find((c) => c.status !== "pago" && c.vencimento === bloco.input.vencimento && c.titulo.trim().toLowerCase() === bloco.input.titulo.trim().toLowerCase());
+        const conta = igual || criarConta(bloco.input); // a mesma foto mandada duas vezes não duplica
         contasCriadas.push(conta);
         sincronizarContaApple(conta);
         sincronizarContaGoogle(conta);
@@ -1086,6 +1114,7 @@ export async function conversar({ message, history, anexos: novos = [] }) {
     cmot: cmotResultados,
     memorias: memoriasSalvas,
     modelos: modelosSalvos,
+    contasMudaram,
     fontes: [...fontes].slice(0, 6).map(([url, titulo]) => ({ url, titulo })),
   };
 }

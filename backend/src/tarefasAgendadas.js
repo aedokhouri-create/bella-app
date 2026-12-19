@@ -6,13 +6,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { enviarEmail } from "./email.js";
 import { enviarPush, pushAtivo } from "./push.js";
-import { listarTarefas, listarContas, avancarTarefasRecorrentes, apagarTarefasConcluidasAntigas } from "./db.js";
+import { listarTarefas, listarContas, documentosComValidade, avancarTarefasRecorrentes, apagarTarefasConcluidasAntigas } from "./db.js";
 import { listarCirurgiasDoDia } from "./cmot.js";
 import { listarContasJatai } from "./jatai.js";
+import { contasParaAvisar, gerarContasFixas } from "./financas.js";
+import { sincronizarFixa } from "./calendarioSync.js";
 import { enviarLembretes } from "./lembretes.js";
 import { copiarArquivosParaNuvem, copiarArquivosParaDrive } from "./relatorios.js";
 import { sincronizarPendentes } from "./calendarioSync.js";
-import { gerarCopiaDoBanco, apagarCopia, backupParaNuvem, nuvemAtiva, consolidarBanco, registrarBackupEmail } from "./backupBanco.js";
+import { gerarCopiaDoBanco, caberNoEmail, apagarCopia, backupParaNuvem, nuvemAtiva, consolidarBanco, registrarBackupEmail } from "./backupBanco.js";
 
 const DATA_DIR = process.env.DATA_DIR || "./data";
 const DB_PATH = path.join(DATA_DIR, "nina.db");
@@ -25,13 +27,15 @@ async function rodarBackupSemanal() {
   let copia;
   try {
     copia = await gerarCopiaDoBanco();
+    const completa = caberNoEmail(copia);
     await enviarEmail({
       para: EMAIL_DESTINO,
       assunto: `Backup semanal da Bella — ${hoje}`,
       texto:
         "Segue em anexo o backup do banco de dados da Bella (tarefas, contas, contatos, " +
         "cofre criptografado, memórias). Guarde este e-mail — é sua cópia de segurança " +
-        "semanal automática.",
+        "semanal automática." +
+        (completa ? "" : "\n\nOs arquivos anexados ao cofre (fotos e PDFs) são grandes demais para e-mail e não estão nesta cópia. Eles estão na cópia diária do Backblaze."),
       anexos: [{ filename: `bella-backup-${hoje.replace(/\//g, "-")}.db`, path: copia }],
     });
     registrarBackupEmail();
@@ -63,9 +67,10 @@ async function rodarLembreteDiario() {
   const daquiA3Dias = somarDias(hoje, 3);
 
   const tarefas = listarTarefas().filter((t) => t.status !== "concluida" && t.data === hoje);
-  const contas = listarContas().filter(
-    (c) => c.status !== "pago" && c.vencimento >= hoje && c.vencimento <= daquiA3Dias
-  );
+  const contas = contasParaAvisar(hoje); // inclui as atrasadas: aparecem todo dia até ele marcar como paga
+  const documentos = documentosComValidade()
+    .map((d) => ({ ...d, faltam: Math.round((Date.parse(d.validade) - Date.parse(hoje)) / 864e5) }))
+    .filter((d) => [60, 30, 15, 7, 3, 1, 0].includes(d.faltam));
   // Melhor esforço: se o CMOT estiver fora do ar ou mal configurado, segue sem a agenda cirúrgica.
   const cirurgias = await listarCirurgiasDoDia(hoje).catch((err) => {
     console.warn("[agendado] não consegui buscar cirurgias do CMOT:", err.message);
@@ -96,11 +101,15 @@ async function rodarLembreteDiario() {
     linhas.push("");
   }
   if (contas.length) {
-    linhas.push("Contas vencendo nos próximos 3 dias:");
+    linhas.push("Contas para pagar:");
     for (const c of contas) {
       const venc = c.vencimento.split("-").reverse().join("/");
-      linhas.push(`- ${c.titulo}${c.valor != null ? ` — R$ ${Number(c.valor).toFixed(2)}` : ""} (vence ${venc})`);
+      linhas.push(`- ${c.titulo}${c.valor != null ? ` — R$ ${Number(c.valor).toFixed(2)}` : ""} (${c.vencimento < hoje ? "venceu" : "vence"} ${venc})`);
     }
+  }
+  if (documentos.length) {
+    linhas.push("", "Documentos perto de vencer:");
+    for (const d of documentos) linhas.push(`- ${d.tipo_doc} (${d.faltam ? `faltam ${d.faltam} dia${d.faltam > 1 ? "s" : ""}` : "vence hoje"})`);
   }
 
   if (contasJatai.length) {
@@ -112,7 +121,7 @@ async function rodarLembreteDiario() {
     }
   }
 
-  const totalItens = tarefas.length + contas.length + cirurgias.length + contasJatai.length;
+  const totalItens = tarefas.length + contas.length + cirurgias.length + contasJatai.length + documentos.length;
 
   if (process.env.BACKUP_EMAIL_USER && process.env.BACKUP_EMAIL_PASS) {
     try {
@@ -131,7 +140,9 @@ async function rodarLembreteDiario() {
     const partes = [];
     if (cirurgias.length) partes.push(`${cirurgias.length} cirurgia(s)`);
     if (tarefas.length) partes.push(`${tarefas.length} tarefa(s)`);
-    if (contas.length) partes.push(`${contas.length} conta(s)`);
+    for (const c of contas.slice(0, 3)) partes.push(`pagar ${c.titulo} (${c.vencimento < hoje ? "atrasada" : c.vencimento === hoje ? "hoje" : c.vencimento.split("-").reverse().slice(0, 2).join("/")})`);
+    if (contas.length > 3) partes.push(`e mais ${contas.length - 3} conta(s)`);
+    for (const d of documentos) partes.push(`${d.tipo_doc} ${d.faltam ? `vence em ${d.faltam} dia${d.faltam > 1 ? "s" : ""}` : "vence hoje"}`);
     if (contasJatai.length) partes.push(`${contasJatai.length} conta(s) do Jataí`);
     await enviarPush({ titulo: "Bella — resumo do dia", corpo: partes.join(" · "), url: "/" });
     console.log("[agendado] Lembrete diário enviado por notificação push.");
@@ -146,6 +157,7 @@ async function rodarAvisoAmanha() {
   const itens = [
     ...cirurgias.map((c) => `${c.horario || "Sem horário"} cirurgia: ${c.procedimento}`),
     ...tarefas.map((t) => `${t.hora ? `${t.hora} ` : ""}${t.titulo}`),
+    ...listarContas().filter((c) => c.status !== "pago" && c.vencimento === amanha).map((c) => `Vence amanhã: ${c.titulo}`),
   ];
   if (!itens.length) return;
   const resto = itens.length - 4;
@@ -163,6 +175,7 @@ export function iniciarTarefasAgendadas() {
   function manutencaoDiaria() {
     consolidarBanco();
     avancarTarefasRecorrentes(isoDeHoje());
+    sincronizarFixa({ novas: gerarContasFixas(isoDeHoje()), mudadas: [], removidas: [] });
     apagarTarefasConcluidasAntigas(isoDeHoje());
     sincronizarPendentes(isoDeHoje());
     copiarArquivosParaNuvem();

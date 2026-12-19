@@ -106,6 +106,19 @@ export const cofreApagarArquivo = (pin, notaId, arquivoId) =>
     json
   );
 
+const postCofre = (url, corpo, pin) =>
+  fetch(`/api/cofre${url}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(pin && { "x-cofre-pin": pin }) },
+    body: JSON.stringify(corpo || {}),
+  }).then(json);
+export const cofreNovaRecuperacao = (pin) => postCofre("/recuperacao", null, pin);
+export const cofreRecuperar = (codigo, pin) => postCofre("/recuperar", { codigo, pin });
+export const cofreVersoes = (pin, id) => fetch(`/api/cofre/notas/${id}/versoes`, { headers: { "x-cofre-pin": pin } }).then(json);
+export const cofreLixeira = (pin) => fetch("/api/cofre/lixeira", { headers: { "x-cofre-pin": pin } }).then(json);
+export const cofreRestaurar = (pin, tipo, id) => postCofre(`/lixeira/${tipo}/${id}/restaurar`, null, pin);
+export const cofreApagarDeVez = (pin, tipo, id) => fetch(`/api/cofre/lixeira/${tipo}/${id}`, { method: "DELETE", headers: { "x-cofre-pin": pin } }).then(json);
+
 /* ---------------- Contatos (para WhatsApp) ---------------- */
 export const listarContatos = () => fetch("/api/contatos").then(json);
 
@@ -143,6 +156,16 @@ export const atualizarConta = (id, campos) =>
   }).then(json);
 
 export const apagarConta = (id) => fetch(`/api/contas/${id}`, { method: "DELETE" }).then(json);
+
+/* ---------------- Contas fixas e gastos ---------------- */
+export const listarFixas = () => fetch("/api/financas/fixas").then(json);
+export const salvarFixa = (dados) =>
+  fetch("/api/financas/fixas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(dados) }).then(json);
+export const listarGastos = (mes) => fetch(`/api/financas/gastos?de=${mes}&ate=${mes}`).then(json);
+export const mudarCategoriaGasto = (id, categoria) =>
+  fetch(`/api/financas/gastos/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ categoria }) }).then(json);
+export const apagarGasto = (id) => fetch(`/api/financas/gastos/${id}`, { method: "DELETE" }).then(json);
+export const apagarFatura = (id) => fetch(`/api/financas/faturas/${id}`, { method: "DELETE" }).then(json);
 
 /* ---------------- Backup ---------------- */
 export const backupInfo = () => fetch("/api/backup/info").then(json);

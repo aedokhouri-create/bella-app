@@ -18,6 +18,9 @@ function trabalhar(id, dados) {
   if (id && pedidos.has(id)) return pedidos.get(id).promessa;
   const promessa = conversar(dados).catch((err) => {
     console.error("Erro no chat:", err);
+    // Fatura de banco às vezes vem com senha, e aí a IA não abre.
+    const comSenha = err?.status === 400 && dados.anexos.some((a) => a.mediaType === "application/pdf" && Buffer.from(a.base64, "base64").includes("/Encrypt"));
+    if (comSenha) return { erro: "Esse PDF está com senha, então não consigo ler. Abra ele no celular, tire fotos da tela de cada página e me mande. Não precisa me dizer a senha." };
     return { erro: "Não consegui falar com a IA agora. Tente de novo em um minuto." };
   });
   if (id) pedidos.set(id, { em: Date.now(), promessa });

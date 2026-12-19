@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import Database from "better-sqlite3";
 import db, { getConfig, setConfig } from "./db.js";
 
 const FUSO = "America/Bahia";
@@ -16,6 +17,16 @@ export async function gerarCopiaDoBanco() {
   const destino = path.join(os.tmpdir(), `bella-copia-${Date.now()}.db`);
   await db.backup(destino);
   return destino;
+}
+
+// O e-mail aceita até 25 MB. Se os documentos do cofre passarem disso, a cópia do e-mail
+// vai sem as fotos e PDFs dele (que seguem na cópia diária da nuvem), para nunca deixar de chegar.
+export function caberNoEmail(copia, limite = 16 * 1024 * 1024) {
+  if (fs.statSync(copia).size <= limite) return true;
+  const c = new Database(copia);
+  c.exec("UPDATE cofre_arquivos SET dados = ''; VACUUM;");
+  c.close();
+  return false;
 }
 
 // Junta ao arquivo principal o que está no arquivo auxiliar (WAL). Nada se perde sem
@@ -96,6 +107,16 @@ export async function backupParaNuvem() {
     return { ok: false, erro: msg };
   }
 
+  // O cofre é conferido à parte: no meio de centenas de contatos, o sumiço dele passaria despercebido.
+  const notas = db.prepare("SELECT COUNT(*) AS c FROM notas_secretas").get().c;
+  const notasAntes = Number(getConfig("backup_nuvem_notas") || 0);
+  if (notasAntes >= 4 && notas < notasAntes * 0.5) {
+    const msg = `O cofre tem ${notas} anotações, contra ${notasAntes} no último backup bom. Backup NÃO enviado para não substituir a cópia boa.`;
+    console.error("[backup nuvem]", msg);
+    setConfig("backup_nuvem_erro", `${new Date().toISOString()} — ${msg}`);
+    return { ok: false, erro: msg };
+  }
+
   let copia;
   try {
     copia = await gerarCopiaDoBanco();
@@ -110,6 +131,7 @@ export async function backupParaNuvem() {
     );
     setConfig("backup_nuvem_ultimo", new Date().toISOString());
     setConfig("backup_nuvem_registros", String(atual));
+    setConfig("backup_nuvem_notas", String(notas));
     console.log(`[backup nuvem] Banco enviado ao Backblaze: ${chave}`);
 
     const antiga = new Date();

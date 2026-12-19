@@ -9,17 +9,6 @@ import {
   listarTarefas,
   atualizarTarefa,
   apagarTarefa,
-  cofreStatus,
-  cofreDefinir,
-  cofreVerificar,
-  cofreListarNotas,
-  cofreCriarNota,
-  cofreAtualizarNota,
-  cofreApagarNota,
-  cofreListarArquivos,
-  cofreAnexarArquivo,
-  cofreBaixarArquivo,
-  cofreApagarArquivo,
   listarContatos,
   criarContato,
   importarContatos,
@@ -45,6 +34,9 @@ import { parseVCF } from "./vcf.js";
 import Icone from "./Icone.jsx";
 import FormTarefa from "./FormTarefa.jsx";
 import Relatorios from "./Relatorios.jsx";
+import Cofre from "./Cofre.jsx";
+import { ContasFixas, Gastos } from "./Financas.jsx";
+import { lerValor, real } from "./dinheiro.js";
 
 const CHAVE_TEMA = "bella_tema"; // "" (automático, segue o sistema) | "claro" | "escuro"
 
@@ -75,16 +67,6 @@ async function ativarNotificacoesPush() {
   await pushInscrever(inscricao.toJSON());
   return "ok";
 }
-
-const CATEGORIAS_COFRE = [
-  "🏥 Hospitais & Sistemas Médicos",
-  "🏛️ Governo & Conselhos",
-  "💰 Financeiro & Bancos",
-  "📱 Apps & Tecnologia",
-  "🔒 Acessos Físicos",
-  "🛡️ Seguros & Apólices",
-  "📜 Para minha família (em caso de necessidade)",
-];
 
 export default function App() {
   const [aba, setAba] = useState(() => (new URLSearchParams(location.search).get("aba") === "tarefas" ? "tarefas" : "conversa")); // conversa | tarefas | relatorios | contatos | cofre
@@ -238,6 +220,10 @@ export default function App() {
             contas={contas}
             recarregarContas={recarregarContas}
             setContas={setContas}
+            pedirBella={(texto) => {
+              setPedido({ texto });
+              setAba("conversa");
+            }}
           />
         )}
         {aba === "cofre" && <Cofre />}
@@ -328,8 +314,9 @@ function baixarICS({ titulo, data, hora, descricao }) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-function Agenda({ tarefas, recarregarTarefas, setTarefas, contas, recarregarContas, setContas }) {
+function Agenda({ tarefas, recarregarTarefas, setTarefas, contas, recarregarContas, setContas, pedirBella }) {
   const [sub, setSub] = useState("calendario"); // calendario | tarefas | contas
+  const [financas, setFinancas] = useState("pagar"); // pagar | fixas | gastos
   const [form, setForm] = useState(null); // { tarefa } para editar, { data } para criar
 
   return (
@@ -357,7 +344,16 @@ function Agenda({ tarefas, recarregarTarefas, setTarefas, contas, recarregarCont
         <ListaTarefas tarefas={tarefas} recarregar={recarregarTarefas} setTarefas={setTarefas} abrirForm={setForm} />
       )}
       {sub === "contas" && (
-        <ListaContas contas={contas} recarregar={recarregarContas} setContas={setContas} />
+        <>
+          <div className="filtro">
+            {[["pagar", "A pagar"], ["fixas", "Todo mês"], ["gastos", "Gastos"]].map(([id, nome]) => (
+              <button key={id} type="button" className={financas === id ? "sel" : ""} onClick={() => setFinancas(id)}>{nome}</button>
+            ))}
+          </div>
+          {financas === "pagar" && <ListaContas contas={contas} recarregar={recarregarContas} setContas={setContas} />}
+          {financas === "fixas" && <ContasFixas aoMudar={recarregarContas} />}
+          {financas === "gastos" && <Gastos pedirBella={pedirBella} />}
+        </>
       )}
       {form && <FormTarefa {...form} fechar={() => setForm(null)} aoSalvar={recarregarTarefas} />}
     </div>
@@ -589,8 +585,9 @@ function ListaContas({ contas, recarregar, setContas }) {
   const [vencimento, setVencimento] = useState("");
   const [categoria, setCategoria] = useState("");
 
-  const [mostrarAtrasadas, setMostrarAtrasadas] = useState(false);
+  const [mostrarAtrasadas, setMostrarAtrasadas] = useState(true);
   const [mostrarPagas, setMostrarPagas] = useState(false);
+  const [novaAberta, setNovaAberta] = useState(false);
   const [editandoId, setEditandoId] = useState(null);
   const [edTitulo, setEdTitulo] = useState("");
   const [edValor, setEdValor] = useState("");
@@ -600,13 +597,15 @@ function ListaContas({ contas, recarregar, setContas }) {
   async function adicionar(e) {
     e.preventDefault();
     if (!titulo.trim() || !vencimento) return;
+    if (Number.isNaN(lerValor(valor))) return alert("Não entendi o valor. Escreva assim: 189,90");
     const nova = await criarConta({
       titulo: titulo.trim(),
-      valor: valor.trim() || null,
+      valor: lerValor(valor),
       vencimento,
       categoria: categoria.trim() || null,
     });
     setContas((lista) => [...lista, nova]);
+    setNovaAberta(false);
     setTitulo("");
     setValor("");
     setVencimento("");
@@ -637,7 +636,7 @@ function ListaContas({ contas, recarregar, setContas }) {
   function iniciarEdicao(c) {
     setEditandoId(c.id);
     setEdTitulo(c.titulo || "");
-    setEdValor(c.valor != null ? String(c.valor) : "");
+    setEdValor(c.valor != null ? String(c.valor).replace(".", ",") : "");
     setEdVencimento(c.vencimento || "");
     setEdCategoria(c.categoria || "");
   }
@@ -647,9 +646,10 @@ function ListaContas({ contas, recarregar, setContas }) {
   async function salvarEdicao(e) {
     e.preventDefault();
     if (!edTitulo.trim() || !edVencimento) return;
+    if (Number.isNaN(lerValor(edValor))) return alert("Não entendi o valor. Escreva assim: 189,90");
     const campos = {
       titulo: edTitulo.trim(),
-      valor: edValor.trim() || null,
+      valor: lerValor(edValor),
       vencimento: edVencimento,
       categoria: edCategoria.trim() || null,
     };
@@ -736,7 +736,8 @@ function ListaContas({ contas, recarregar, setContas }) {
           <div className="titulo">{c.titulo}</div>
           <div className="meta">
             <span>📅 {formatarData(c.vencimento)}</span>
-            {c.valor != null && <span className="cat">R$ {Number(c.valor).toFixed(2)}</span>}
+            {c.valor != null && <span className="cat">{real(c.valor)}</span>}
+            {c.fixa_id && <span className="cat">todo mês</span>}
             {c.categoria && <span className="cat">{c.categoria}</span>}
             {atrasada && <span className="alta">atrasada</span>}
           </div>
@@ -768,6 +769,8 @@ function ListaContas({ contas, recarregar, setContas }) {
 
   return (
     <div className="sub-painel">
+      <button type="button" className="btn-nova-nota" style={{ marginTop: 10 }} onClick={() => setNovaAberta((v) => !v)}>{novaAberta ? "Cancelar" : "Nova conta"}</button>
+      {novaAberta && (
       <form className="form-conta" onSubmit={adicionar}>
         <input value={titulo} onChange={(e) => setTitulo(e.target.value)} placeholder="Ex.: Conta de luz, IPTU..." />
         <div className="linha-conta">
@@ -788,6 +791,7 @@ function ListaContas({ contas, recarregar, setContas }) {
           + Adicionar conta
         </button>
       </form>
+      )}
 
       {contas.length === 0 ? (
         <div className="vazio">
@@ -798,7 +802,7 @@ function ListaContas({ contas, recarregar, setContas }) {
         <>
           <div className="contador-tarefas">
             {totalPendentes > 0
-              ? `R$ ${somaPendente.toFixed(2)} em ${totalPendentes} conta${totalPendentes === 1 ? "" : "s"} pendente${totalPendentes === 1 ? "" : "s"}`
+              ? `${real(somaPendente)} em ${totalPendentes} conta${totalPendentes === 1 ? "" : "s"} pendente${totalPendentes === 1 ? "" : "s"}`
               : "Nenhuma conta pendente 🎉"}
           </div>
 
@@ -1545,479 +1549,6 @@ function PainelMemoria({ fechar }) {
           </>
         )}
       </div>
-    </div>
-  );
-}
-
-/* ---------------- Cofre (área secreta com PIN) ---------------- */
-function Cofre() {
-  const [modo, setModo] = useState("carregando"); // carregando | setup | bloqueado | aberto
-  const [pin, setPin] = useState("");
-  const [entrada, setEntrada] = useState("");
-  const [confirma, setConfirma] = useState("");
-  const [erro, setErro] = useState("");
-  const [notas, setNotas] = useState([]);
-  const [novoTitulo, setNovoTitulo] = useState("");
-  const [novoConteudo, setNovoConteudo] = useState("");
-  const [novaCategoria, setNovaCategoria] = useState("");
-  const [busca, setBusca] = useState("");
-  const [categoriaAberta, setCategoriaAberta] = useState(null); // null = grade de pastas
-  const [mostrarForm, setMostrarForm] = useState(false);
-  const [editandoId, setEditandoId] = useState(null); // null = criando nova nota
-
-  useEffect(() => {
-    cofreStatus()
-      .then((s) => setModo(s.configurado ? "bloqueado" : "setup"))
-      .catch(() => setModo("bloqueado"));
-  }, []);
-
-  async function abrirCom(p) {
-    const lista = await cofreListarNotas(p);
-    setNotas(lista);
-    setPin(p);
-    setModo("aberto");
-    setEntrada("");
-    setConfirma("");
-    setErro("");
-  }
-
-  async function criarPin(e) {
-    e.preventDefault();
-    setErro("");
-    if (entrada.length < 6) return setErro("O PIN precisa ter pelo menos 6 dígitos.");
-    if (entrada !== confirma) return setErro("Os PINs não são iguais.");
-    try {
-      await cofreDefinir(entrada);
-      await abrirCom(entrada);
-    } catch {
-      setErro("Não consegui criar o PIN.");
-    }
-  }
-
-  async function desbloquear(e) {
-    e.preventDefault();
-    setErro("");
-    try {
-      const r = await cofreVerificar(entrada);
-      if (r.ok) await abrirCom(entrada);
-      else setErro("PIN incorreto.");
-    } catch (err) {
-      setErro(err.message || "Erro ao verificar o PIN.");
-    }
-  }
-
-  // Troca o PIN: o servidor recriptografa todas as notas com o novo.
-  async function trocarPin() {
-    const novo = (window.prompt("Novo PIN (mínimo 6 dígitos):") || "").replace(/\D/g, "");
-    if (!novo) return;
-    if (novo.length < 6) return window.alert("O PIN precisa ter pelo menos 6 dígitos.");
-    const repetido = (window.prompt("Digite o novo PIN de novo:") || "").replace(/\D/g, "");
-    if (repetido !== novo) return window.alert("Os PINs não são iguais. Nada foi trocado.");
-    try {
-      await cofreDefinir(novo, pin);
-      setPin(novo);
-      window.alert("PIN trocado.");
-    } catch (err) {
-      window.alert(err.message || "Não consegui trocar o PIN.");
-    }
-  }
-
-  function trancar() {
-    setPin("");
-    setNotas([]);
-    setEntrada("");
-    setModo("bloqueado");
-  }
-
-  async function salvarNota(e) {
-    e.preventDefault();
-    if (!novoTitulo.trim()) return;
-    const dados = {
-      titulo: novoTitulo.trim(),
-      conteudo: novoConteudo.trim(),
-      categoria: novaCategoria || null,
-    };
-    if (editandoId) {
-      const atualizada = await cofreAtualizarNota(pin, editandoId, dados);
-      setNotas((n) => n.map((x) => (x.id === editandoId ? { ...x, ...atualizada } : x)));
-    } else {
-      const nota = await cofreCriarNota(pin, dados);
-      setNotas((n) => [nota, ...n]);
-    }
-    fecharForm();
-  }
-
-  function iniciarEdicao(n) {
-    setEditandoId(n.id);
-    setNovoTitulo(n.titulo || "");
-    setNovoConteudo(n.conteudo || "");
-    setNovaCategoria(n.categoria || "");
-    setMostrarForm(true);
-  }
-
-  function fecharForm() {
-    setNovoTitulo("");
-    setNovoConteudo("");
-    setNovaCategoria(categoriaAberta && categoriaAberta !== "Outros" ? categoriaAberta : "");
-    setEditandoId(null);
-    setMostrarForm(false);
-  }
-
-  function abrirNovaNota() {
-    setEditandoId(null);
-    setNovoTitulo("");
-    setNovoConteudo("");
-    setNovaCategoria(categoriaAberta && categoriaAberta !== "Outros" ? categoriaAberta : "");
-    setMostrarForm(true);
-  }
-
-  function abrirCategoria(cat) {
-    setCategoriaAberta(cat);
-    setNovaCategoria(cat === "Outros" ? "" : cat);
-    setMostrarForm(false);
-    setEditandoId(null);
-    setBusca("");
-  }
-
-  function voltarPastas() {
-    setCategoriaAberta(null);
-    setNovaCategoria("");
-    setMostrarForm(false);
-    setEditandoId(null);
-  }
-
-  async function removerNota(id) {
-    if (!confirm("Apagar esta nota?")) return;
-    setNotas((n) => n.filter((x) => x.id !== id));
-    await cofreApagarNota(pin, id).catch(() => {});
-  }
-
-  if (modo === "carregando") return <div className="vazio"><p>…</p></div>;
-
-  if (modo === "setup" || modo === "bloqueado") {
-    const criar = modo === "setup";
-    return (
-      <div className="cofre-lock">
-        <div className="cadeado">🔒</div>
-        <h2>{criar ? "Criar seu cofre" : "Cofre pessoal"}</h2>
-        <p className="dica">
-          {criar
-            ? "Crie um PIN para proteger suas anotações privadas."
-            : "Digite seu PIN para abrir."}
-        </p>
-        <form onSubmit={criar ? criarPin : desbloquear} className="form-pin">
-          <input
-            type="password"
-            inputMode="numeric"
-            autoComplete="off"
-            placeholder={criar ? "PIN (mín. 6 dígitos)" : "PIN"}
-            value={entrada}
-            onChange={(e) => setEntrada(e.target.value.replace(/\D/g, ""))}
-          />
-          {criar && (
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder="Confirmar PIN"
-              value={confirma}
-              onChange={(e) => setConfirma(e.target.value.replace(/\D/g, ""))}
-            />
-          )}
-          {erro && <div className="erro">{erro}</div>}
-          <button type="submit" className="btn-principal">
-            {criar ? "Criar cofre" : "Abrir"}
-          </button>
-        </form>
-      </div>
-    );
-  }
-
-  function copiar(n) {
-    const txt = [n.titulo, n.conteudo].filter(Boolean).join("\n");
-    navigator.clipboard?.writeText(txt);
-  }
-
-  // Busca sempre olha tudo, independente da pasta aberta — escape hatch rápido.
-  const buscaAtiva = busca.trim().length > 0;
-  const filtradas = notas.filter((n) => {
-    if (!buscaAtiva) return true;
-    const q = busca.toLowerCase();
-    return (
-      (n.titulo || "").toLowerCase().includes(q) ||
-      (n.categoria || "").toLowerCase().includes(q) ||
-      (n.conteudo || "").toLowerCase().includes(q)
-    );
-  });
-
-  const contagemPorCategoria = {};
-  for (const n of notas) {
-    const c = n.categoria || "Outros";
-    contagemPorCategoria[c] = (contagemPorCategoria[c] || 0) + 1;
-  }
-  const pastas = [...CATEGORIAS_COFRE, ...(contagemPorCategoria["Outros"] ? ["Outros"] : [])];
-
-  const notasDaPastaAberta = categoriaAberta
-    ? notas.filter((n) => (n.categoria || "Outros") === categoriaAberta)
-    : [];
-
-  function separarIconeNome(cat) {
-    const espaco = cat.indexOf(" ");
-    return espaco === -1 ? { icone: "📁", nome: cat } : { icone: cat.slice(0, espaco), nome: cat.slice(espaco + 1) };
-  }
-
-  const formNota = (
-    <form className="form-nota" onSubmit={salvarNota}>
-      <input
-        placeholder="Título (ex.: Banco do Brasil)"
-        value={novoTitulo}
-        onChange={(e) => setNovoTitulo(e.target.value)}
-        autoFocus
-      />
-      <textarea
-        placeholder="Login / senha / detalhes"
-        value={novoConteudo}
-        onChange={(e) => setNovoConteudo(e.target.value)}
-        rows={2}
-      />
-      <select value={novaCategoria} onChange={(e) => setNovaCategoria(e.target.value)}>
-        <option value="">Sem categoria</option>
-        {CATEGORIAS_COFRE.map((c) => (
-          <option key={c} value={c}>{c}</option>
-        ))}
-      </select>
-      <button type="submit" className="btn-principal" disabled={!novoTitulo.trim()}>
-        {editandoId ? "Salvar alterações" : "+ Guardar"}
-      </button>
-    </form>
-  );
-
-  function cartaoNota(n) {
-    return (
-      <div key={n.id} className="nota-bloco">
-        <div className="nota">
-          <div className="nota-corpo">
-            <div className="titulo">{n.titulo}</div>
-            {n.conteudo && <div className="desc">{n.conteudo}</div>}
-          </div>
-          <div className="nota-acoes">
-            <button className="copiar" onClick={() => copiar(n)} title="Copiar">📋</button>
-            <button className="editar" onClick={() => iniciarEdicao(n)} title="Editar">✏️</button>
-            <button className="apagar" onClick={() => removerNota(n.id)} title="Apagar">🗑</button>
-          </div>
-        </div>
-        <ArquivosNota pin={pin} nota={n} />
-      </div>
-    );
-  }
-
-  return (
-    <div className="cofre-aberto">
-      <div className="cofre-topo">
-        {categoriaAberta && !buscaAtiva ? (
-          <button className="voltar-pastas" onClick={voltarPastas}>‹ Pastas</button>
-        ) : (
-          <span>🔓 Cofre aberto</span>
-        )}
-        <div>
-          <button className="trancar" onClick={trocarPin}>
-            Trocar PIN
-          </button>{" "}
-          <button className="trancar" onClick={trancar}>
-            Trancar
-          </button>
-        </div>
-      </div>
-      {pin.length < 6 && (
-        <p className="dica">⚠️ Seu PIN tem menos de 6 dígitos. Toque em "Trocar PIN" para deixar o cofre mais seguro.</p>
-      )}
-
-      <input
-        className="busca-cofre"
-        placeholder="🔎 Buscar em tudo (ex.: banco, hospital, gov)"
-        value={busca}
-        onChange={(e) => setBusca(e.target.value)}
-      />
-
-      {buscaAtiva ? (
-        <div className="notas">
-          {filtradas.length === 0 ? (
-            <div className="vazio"><p className="dica">Nada encontrado.</p></div>
-          ) : (
-            filtradas.map((n) => cartaoNota(n))
-          )}
-        </div>
-      ) : categoriaAberta === null ? (
-        <>
-          <button type="button" className="btn-nova-nota" onClick={mostrarForm ? fecharForm : abrirNovaNota}>
-            {mostrarForm ? "Cancelar" : "+ Nova nota"}
-          </button>
-          {mostrarForm && formNota}
-          {notas.length === 0 && !mostrarForm ? (
-            <div className="vazio"><p className="dica">Nenhuma nota guardada ainda.</p></div>
-          ) : (
-            <div className="pastas-grade">
-              {pastas.map((cat) => {
-                const { icone, nome } = separarIconeNome(cat);
-                return (
-                  <button key={cat} className="pasta" onClick={() => abrirCategoria(cat)}>
-                    <span className="pasta-icone">{icone}</span>
-                    <span className="pasta-nome">{nome}</span>
-                    <span className="pasta-conta">{contagemPorCategoria[cat] || 0}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </>
-      ) : (
-        <>
-          <div className="categoria-titulo">{separarIconeNome(categoriaAberta).icone} {separarIconeNome(categoriaAberta).nome}</div>
-          <button type="button" className="btn-nova-nota" onClick={mostrarForm ? fecharForm : abrirNovaNota}>
-            {mostrarForm ? "Cancelar" : "+ Nova nota aqui"}
-          </button>
-          {mostrarForm && formNota}
-          {notasDaPastaAberta.length === 0 ? (
-            <div className="vazio"><p className="dica">Nenhuma nota nesta pasta ainda.</p></div>
-          ) : (
-            <div className="notas">{notasDaPastaAberta.map((n) => cartaoNota(n))}</div>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-function ArquivosNota({ pin, nota }) {
-  const [aberto, setAberto] = useState(false);
-  const [arquivos, setArquivos] = useState([]);
-  const [carregando, setCarregando] = useState(false);
-  const [enviando, setEnviando] = useState(false);
-  const fileRef = useRef(null);
-
-  async function carregar() {
-    setCarregando(true);
-    try {
-      setArquivos(await cofreListarArquivos(pin, nota.id));
-    } catch {
-      /* ignora — tenta de novo na próxima abertura */
-    } finally {
-      setCarregando(false);
-    }
-  }
-
-  function alternar() {
-    const novo = !aberto;
-    setAberto(novo);
-    if (novo) carregar();
-  }
-
-  async function anexar(e) {
-    const arquivos = Array.from(e.target.files || []);
-    e.target.value = "";
-    if (!arquivos.length) return;
-    setEnviando(true);
-    let falhas = 0;
-    for (const arquivo of arquivos) {
-      try {
-        const leitor = new FileReader();
-        const base64 = await new Promise((resolve, reject) => {
-          leitor.onerror = () => reject(new Error("Não consegui ler o arquivo."));
-          leitor.onload = () => resolve(leitor.result.split(",")[1]);
-          leitor.readAsDataURL(arquivo);
-        });
-        const novo = await cofreAnexarArquivo(pin, nota.id, {
-          nomeOriginal: arquivo.name,
-          tipoMime: arquivo.type,
-          base64,
-        });
-        setArquivos((a) => [...a, novo]);
-      } catch {
-        falhas++;
-      }
-    }
-    setEnviando(false);
-    if (falhas) alert(`Não consegui anexar ${falhas} arquivo(s). Tenta de novo com esses.`);
-  }
-
-  async function buscarBlob(arquivoId) {
-    const { base64, tipoMime, nomeOriginal } = await cofreBaixarArquivo(pin, nota.id, arquivoId);
-    const bytes = atob(base64);
-    const arr = new Uint8Array(bytes.length);
-    for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
-    const mime = tipoMime || "application/octet-stream";
-    const nome = nomeOriginal || "arquivo";
-    return { blob: new Blob([arr], { type: mime }), mime, nome };
-  }
-
-  // Só abre pra ver — sempre numa aba nova, o navegador mostra a imagem/PDF
-  // com o visualizador nativo dele.
-  async function visualizar(arquivoId) {
-    const { blob } = await buscarBlob(arquivoId);
-    const url = URL.createObjectURL(blob);
-    window.open(url, "_blank");
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  }
-
-  // Salvar/compartilhar é uma ação separada de "ver" — no iPhone (e em
-  // qualquer PWA), um link <a download> com data-URI quase nunca salva de
-  // verdade; o menu nativo de compartilhar é bem mais confiável (a pessoa
-  // escolhe salvar em Arquivos, mandar por WhatsApp, etc.).
-  async function baixar(arquivoId) {
-    const { blob, mime, nome } = await buscarBlob(arquivoId);
-    const file = new File([blob], nome, { type: mime });
-    if (navigator.canShare?.({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: nome });
-        return;
-      } catch (err) {
-        if (err?.name === "AbortError") return; // usuário cancelou o menu — não faz nada
-        // outro erro do compartilhar -> tenta o jeito de baixo
-      }
-    }
-    const url = URL.createObjectURL(blob);
-    window.open(url, "_blank");
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  }
-
-  async function apagar(arquivoId) {
-    if (!confirm("Apagar este arquivo?")) return;
-    setArquivos((a) => a.filter((x) => x.id !== arquivoId));
-    await cofreApagarArquivo(pin, nota.id, arquivoId).catch(() => {});
-  }
-
-  return (
-    <div className="arquivos-nota">
-      <button type="button" className="arquivos-toggle" onClick={alternar}>
-        📎 {aberto ? "Ocultar arquivos" : "Ver/anexar arquivos"}
-      </button>
-      {aberto && (
-        <div className="arquivos-lista">
-          {carregando && <p className="dica">Carregando…</p>}
-          {!carregando && arquivos.length === 0 && <p className="dica">Nenhum arquivo anexado ainda.</p>}
-          {arquivos.map((a) => (
-            <div key={a.id} className="arquivo-item">
-              <span>📄 {a.nome_original || "arquivo"}</span>
-              <div className="arquivo-acoes">
-                <button type="button" onClick={() => visualizar(a.id)} title="Ver">👁️</button>
-                <button type="button" onClick={() => baixar(a.id)} title="Salvar / Compartilhar">⬇️</button>
-                <button type="button" onClick={() => apagar(a.id)} title="Apagar">🗑</button>
-              </div>
-            </div>
-          ))}
-          <button type="button" className="anexar-btn" onClick={() => fileRef.current?.click()} disabled={enviando}>
-            {enviando ? "Enviando…" : "+ Anexar foto/arquivo"}
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*,.pdf"
-            multiple
-            style={{ display: "none" }}
-            onChange={anexar}
-          />
-        </div>
-      )}
     </div>
   );
 }

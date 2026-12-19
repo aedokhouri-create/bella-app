@@ -6,12 +6,23 @@
 //   com uma chave derivada do seu PIN. Sem o PIN certo, ninguém lê nada — nem
 //   olhando direto no arquivo do banco de dados.
 // - Se você trocar o PIN, todas as notas são descriptografadas com o PIN antigo
-//   e recriptografadas com o novo, na hora, sem perder nada.
+//   e recriptografadas com o novo numa operação só: ou troca tudo, ou nada muda.
 import { Router } from "express";
 import crypto from "node:crypto";
 import {
+  default as db,
   getConfig,
   setConfig,
+  buscarNota,
+  moverNotaLixeira,
+  restaurarNota,
+  guardarVersao,
+  listarVersoes,
+  listarTodasVersoes,
+  atualizarVersao,
+  moverArquivoLixeira,
+  restaurarArquivo,
+  listarArquivosLixeira,
   listarNotas,
   criarNota,
   atualizarNota,
@@ -23,10 +34,12 @@ import {
   listarTodosArquivosComDados,
   atualizarDadosArquivo,
 } from "../db.js";
-import { derivarChave, criptografar, descriptografar, estaCriptografado } from "../crypto.js";
+import { derivarChave, criptografar, criptografarArquivo, descriptografar, estaCriptografado } from "../crypto.js";
+import { nuvemAtiva } from "../backupBanco.js";
 
 const router = Router();
 const CHAVE_PIN = "cofre_pin";
+const CHAVE_RECUPERACAO = "cofre_recuperacao";
 // PINs novos (ou trocados) precisam de 6 dígitos; um PIN antigo de 4 continua
 // abrindo até ser trocado.
 const PIN_MINIMO = 6;
@@ -97,56 +110,93 @@ function exigePin(req, res, next) {
 
 // O cofre já tem PIN definido?
 router.get("/status", (req, res) => {
-  res.json({ configurado: !!getConfig(CHAVE_PIN) });
+  res.json({
+    configurado: !!getConfig(CHAVE_PIN),
+    recuperacao: !!getConfig(CHAVE_RECUPERACAO),
+    ultimaCopia: nuvemAtiva() ? getConfig("backup_nuvem_ultimo") || null : null,
+  });
 });
 
+/* Chave de recuperação: um código longo que só ele tem, no papel. O servidor guarda o
+   PIN cifrado com esse código, então quem olhar o banco não consegue abrir nada. */
+const LETRAS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // sem 0/O, 1/I/L
+const limparCodigo = (c) => String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+function criarRecuperacao(pin) {
+  const codigo = Array.from({ length: 20 }, () => LETRAS[crypto.randomInt(LETRAS.length)]).join("");
+  const salt = crypto.randomBytes(16).toString("hex");
+  setConfig(CHAVE_RECUPERACAO, JSON.stringify({ salt, pin: criptografar(derivarChave(codigo, salt, "recuperar"), pin) }));
+  return codigo.match(/.{5}/g).join("-");
+}
+
+// Passa tudo da chave antiga para a nova de uma vez só: ou muda tudo, ou não muda nada.
+// Se uma única anotação não abrir, para antes de mexer.
+const trocarChave = db.transaction((chaveAntiga, pinNovo) => {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const chaveNova = derivarChave(pinNovo, salt, "enc");
+  const recifrar = (valor) => {
+    if (estaCriptografado(valor) && !chaveAntiga) throw new Error("anotação cifrada sem PIN");
+    const claro = estaCriptografado(valor) ? descriptografar(chaveAntiga, valor) : valor;
+    const novo = criptografar(chaveNova, claro);
+    if (claro && descriptografar(chaveNova, novo) !== claro) throw new Error("conferência falhou");
+    return novo;
+  };
+  for (const n of listarNotas()) atualizarNota(n.id, { titulo: recifrar(n.titulo), conteudo: recifrar(n.conteudo) });
+  for (const v of listarTodasVersoes()) atualizarVersao(v.id, { titulo: recifrar(v.titulo), conteudo: recifrar(v.conteudo) });
+  for (const a of listarTodosArquivosComDados()) {
+    const claro = descriptografar(chaveAntiga, a.dados);
+    const novo = criptografarArquivo(chaveNova, claro);
+    if (Buffer.compare(Buffer.from(descriptografar(chaveNova, novo), "base64"), Buffer.from(claro, "base64"))) throw new Error("conferência falhou");
+    atualizarDadosArquivo(a.id, novo);
+  }
+  setConfig(CHAVE_PIN, `${salt}:${hashVerificacao(pinNovo, salt)}`);
+  return criarRecuperacao(pinNovo); // a chave de recuperação antiga guardava o PIN antigo
+});
+
+function trocarEResponder(res, chaveAntiga, pinNovo) {
+  try {
+    res.json({ ok: true, codigo: trocarChave(chaveAntiga, String(pinNovo)) });
+  } catch (erro) {
+    console.error("[cofre] troca de PIN cancelada, nada mudou:", erro.message);
+    res.status(500).json({ erro: "Não consegui trocar o PIN. Nada foi alterado: o PIN de antes continua valendo." });
+  }
+}
+const pinCurto = (pin, res) => {
+  if (/^\d+$/.test(String(pin || "")) && String(pin).length >= PIN_MINIMO) return false;
+  res.status(400).json({ erro: `O PIN precisa ter pelo menos ${PIN_MINIMO} dígitos.` });
+  return true;
+};
+
 // Define o PIN (primeira vez) ou troca (exige o PIN atual).
-// Em ambos os casos, garante que as notas fiquem criptografadas com a chave certa.
 router.post("/definir", (req, res) => {
   const { pin, pinAtual } = req.body || {};
-  if (!pin || String(pin).length < PIN_MINIMO) {
-    return res.status(400).json({ erro: `O PIN precisa ter pelo menos ${PIN_MINIMO} dígitos.` });
+  if (pinCurto(pin, res)) return;
+  if (!getConfig(CHAVE_PIN)) return trocarEResponder(res, null, pin);
+  const falha = checarPin(pinAtual);
+  if (falha) return res.status(falha.status).json({ erro: falha.status === 401 ? "PIN atual incorreto." : falha.erro });
+  trocarEResponder(res, chaveAtual(pinAtual), pin);
+});
+
+// Cria (ou troca) a chave de recuperação. O código só aparece nesta hora.
+router.post("/recuperacao", exigePin, (req, res) => res.json({ codigo: criarRecuperacao(req.cofrePin) }));
+
+// Esqueceu o PIN: com o código, escolhe um novo. Conta nas mesmas 5 tentativas.
+router.post("/recuperar", (req, res) => {
+  const { codigo, pin } = req.body || {};
+  if (pinCurto(pin, res)) return;
+  const guardado = getConfig(CHAVE_RECUPERACAO);
+  if (!guardado) return res.status(400).json({ erro: "Este cofre ainda não tem chave de recuperação." });
+  let pinAntigo = null;
+  if (!minutosBloqueado()) {
+    try {
+      const { salt, pin: cifrado } = JSON.parse(guardado);
+      pinAntigo = descriptografar(derivarChave(limparCodigo(codigo), salt, "recuperar"), cifrado);
+    } catch {
+      /* código errado */
+    }
   }
-  const atualArmazenado = getConfig(CHAVE_PIN);
-
-  if (atualArmazenado) {
-    // Troca de PIN: precisa confirmar o atual, e recriptografar tudo com o novo.
-    const falha = checarPin(pinAtual);
-    if (falha) return res.status(falha.status).json({ erro: falha.status === 401 ? "PIN atual incorreto." : falha.erro });
-    const chaveAntiga = chaveAtual(pinAtual);
-    const novoSalt = crypto.randomBytes(16).toString("hex");
-    const chaveNova = derivarChave(pin, novoSalt, "enc");
-
-    for (const n of listarNotas()) {
-      const tituloClaro = estaCriptografado(n.titulo) ? descriptografar(chaveAntiga, n.titulo) : n.titulo;
-      const conteudoClaro = estaCriptografado(n.conteudo) ? descriptografar(chaveAntiga, n.conteudo) : n.conteudo;
-      atualizarNota(n.id, {
-        titulo: criptografar(chaveNova, tituloClaro),
-        conteudo: criptografar(chaveNova, conteudoClaro),
-      });
-    }
-    for (const a of listarTodosArquivosComDados()) {
-      const dadosClaros = estaCriptografado(a.dados) ? descriptografar(chaveAntiga, a.dados) : a.dados;
-      atualizarDadosArquivo(a.id, criptografar(chaveNova, dadosClaros));
-    }
-    setConfig(CHAVE_PIN, `${novoSalt}:${hashVerificacao(pin, novoSalt)}`);
-  } else {
-    // Primeira vez: cria o PIN e criptografa qualquer nota que já exista
-    // (por exemplo, as que foram importadas antes de você definir um PIN).
-    const novoSalt = crypto.randomBytes(16).toString("hex");
-    const chaveNova = derivarChave(pin, novoSalt, "enc");
-
-    for (const n of listarNotas()) {
-      if (!estaCriptografado(n.titulo) || !estaCriptografado(n.conteudo)) {
-        atualizarNota(n.id, {
-          titulo: estaCriptografado(n.titulo) ? n.titulo : criptografar(chaveNova, n.titulo),
-          conteudo: estaCriptografado(n.conteudo) ? n.conteudo : criptografar(chaveNova, n.conteudo),
-        });
-      }
-    }
-    setConfig(CHAVE_PIN, `${novoSalt}:${hashVerificacao(pin, novoSalt)}`);
-  }
-  res.json({ ok: true });
+  const falha = checarPin(pinAntigo);
+  if (falha) return res.status(falha.status).json({ erro: falha.status === 401 ? "Código incorreto. Confira letra por letra." : falha.erro });
+  trocarEResponder(res, chaveAtual(pinAntigo), pin);
 });
 
 // Verifica o PIN (para desbloquear).
@@ -157,14 +207,19 @@ router.post("/verificar", (req, res) => {
   res.json({ ok: !falha });
 });
 
+// Uma anotação com defeito não pode impedir de ver as outras.
+function abrirNota(chave, n) {
+  try {
+    return { ...n, titulo: descriptografar(chave, n.titulo), conteudo: descriptografar(chave, n.conteudo) };
+  } catch {
+    return { ...n, titulo: "Anotação que não abriu", conteudo: null, defeito: true };
+  }
+}
+
 // Notas (protegidas por PIN e criptografadas em repouso).
 router.get("/notas", exigePin, (req, res) => {
   const chave = chaveAtual(req.cofrePin);
-  const notas = listarNotas().map((n) => ({
-    ...n,
-    titulo: descriptografar(chave, n.titulo),
-    conteudo: descriptografar(chave, n.conteudo),
-  }));
+  const notas = listarNotas().filter((n) => !n.apagada_em).map((n) => abrirNota(chave, n));
   notas.sort((a, b) => {
     const ca = a.categoria || "";
     const cb = b.categoria || "";
@@ -174,14 +229,22 @@ router.get("/notas", exigePin, (req, res) => {
   res.json(notas);
 });
 
+// Campos de documento: só aceita data de verdade.
+const camposDoc = ({ tipo_doc, validade } = {}) => ({
+  tipo_doc: tipo_doc ? String(tipo_doc).slice(0, 60) : null,
+  validade: tipo_doc && /^\d{4}-\d{2}-\d{2}$/.test(validade || "") ? validade : null,
+});
+
 router.post("/notas", exigePin, (req, res) => {
   const { titulo, conteudo, categoria } = req.body || {};
+  const doc = camposDoc(req.body);
   if (!titulo || !titulo.trim()) return res.status(400).json({ erro: "O título é obrigatório." });
   const chave = chaveAtual(req.cofrePin);
   const nota = criarNota({
     titulo: criptografar(chave, titulo),
     conteudo: criptografar(chave, conteudo),
     categoria: categoria || null,
+    ...doc,
   });
   res.status(201).json({ ...nota, titulo, conteudo: conteudo || null });
 });
@@ -190,16 +253,48 @@ router.put("/notas/:id", exigePin, (req, res) => {
   const { titulo, conteudo, categoria } = req.body || {};
   if (!titulo || !titulo.trim()) return res.status(400).json({ erro: "O título é obrigatório." });
   const chave = chaveAtual(req.cofrePin);
-  atualizarNota(Number(req.params.id), {
-    titulo: criptografar(chave, titulo),
-    conteudo: criptografar(chave, conteudo),
-    categoria: categoria || null,
-  });
-  res.json({ id: Number(req.params.id), titulo, conteudo: conteudo || null, categoria: categoria || null });
+  const id = Number(req.params.id);
+  const doc = camposDoc(req.body);
+  const antes = buscarNota(id);
+  if (!antes || antes.apagada_em) return res.status(404).json({ erro: "Anotação não encontrada." });
+  const aberta = abrirNota(chave, antes);
+  if (aberta.defeito) return res.status(409).json({ erro: "Esta anotação não abriu, então não vou gravar por cima dela." });
+  if (aberta.titulo !== titulo || (aberta.conteudo || "") !== (conteudo || "") || (antes.categoria || "") !== (categoria || "")) {
+    db.transaction(() => {
+      guardarVersao(antes);
+      atualizarNota(id, { titulo: criptografar(chave, titulo), conteudo: criptografar(chave, conteudo) || null, categoria: categoria || null });
+    })();
+  }
+  atualizarNota(id, doc);
+  res.json({ id, titulo, conteudo: conteudo || null, categoria: categoria || null, ...doc });
 });
 
 router.delete("/notas/:id", exigePin, (req, res) => {
-  apagarNota(Number(req.params.id));
+  moverNotaLixeira(Number(req.params.id));
+  res.status(204).end();
+});
+
+router.get("/notas/:id/versoes", exigePin, (req, res) => {
+  const chave = chaveAtual(req.cofrePin);
+  res.json(listarVersoes(Number(req.params.id)).map((v) => abrirNota(chave, v)));
+});
+
+// Lixeira: fica tudo lá até ele mandar apagar de vez.
+router.get("/lixeira", exigePin, (req, res) => {
+  const chave = chaveAtual(req.cofrePin);
+  res.json({
+    notas: listarNotas().filter((n) => n.apagada_em).map((n) => abrirNota(chave, n)),
+    arquivos: listarArquivosLixeira(),
+  });
+});
+router.post("/lixeira/:tipo/:id/restaurar", exigePin, (req, res) => {
+  const fn = { notas: restaurarNota, arquivos: restaurarArquivo }[req.params.tipo];
+  if (!fn?.(Number(req.params.id))) return res.status(404).json({ erro: "Não achei esse item." });
+  res.json({ ok: true });
+});
+router.delete("/lixeira/:tipo/:id", exigePin, (req, res) => {
+  const fn = { notas: apagarNota, arquivos: apagarArquivo }[req.params.tipo];
+  if (!fn?.(Number(req.params.id))) return res.status(404).json({ erro: "Não achei esse item na lixeira." });
   res.status(204).end();
 });
 
@@ -212,12 +307,14 @@ router.get("/notas/:id/arquivos", exigePin, (req, res) => {
 router.post("/notas/:id/arquivos", exigePin, (req, res) => {
   const { nomeOriginal, tipoMime, base64 } = req.body || {};
   if (!base64) return res.status(400).json({ erro: "Arquivo vazio." });
+  const nota = buscarNota(Number(req.params.id));
+  if (!nota || nota.apagada_em) return res.status(404).json({ erro: "Anotação não encontrada." });
   const chave = chaveAtual(req.cofrePin);
   const arquivo = criarArquivoNota({
     notaId: Number(req.params.id),
     nomeOriginal,
     tipoMime,
-    dados: criptografar(chave, base64),
+    dados: criptografarArquivo(chave, base64),
   });
   res.status(201).json(arquivo);
 });
@@ -236,7 +333,7 @@ router.get("/notas/:id/arquivos/:arquivoId/conteudo", exigePin, (req, res) => {
 });
 
 router.delete("/notas/:id/arquivos/:arquivoId", exigePin, (req, res) => {
-  apagarArquivo(Number(req.params.arquivoId));
+  moverArquivoLixeira(Number(req.params.arquivoId));
   res.status(204).end();
 });
 
