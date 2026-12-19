@@ -104,7 +104,7 @@ export async function falar(texto, aoTerminar, escolhida = vozEscolhida()) {
 export function cumprimentar() {
   const h = new Date().getHours();
   const ola = h < 5 || h >= 18 ? "Boa noite" : h < 12 ? "Bom dia" : "Boa tarde";
-  const restos = ["Que bom te ver! O que vamos resolver hoje?", "Tudo certo por aí? Me conta, no que eu te ajudo?", "Estou por aqui. É só falar!"];
+  const restos = ["Tudo bem com você? Em que eu posso te ajudar?", "Como foi o seu dia? Me conta, do que você precisa?", "Pode falar comigo. Do que você precisa agora?"];
   liberarSom();
   falar(`${ola}, Dr. Aedo Khouri! ${restos[Math.floor(Math.random() * restos.length)]}`);
 }

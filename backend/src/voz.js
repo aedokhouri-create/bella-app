@@ -37,6 +37,19 @@ export function partes(texto, limite = 900) {
   return lista.filter((p) => p.trim());
 }
 
+// Nas vozes Chirp, marca as pausas da pontuação: sem isso ela emenda uma frase na outra
+// ("Que bom te ver. O que…" soava como uma palavra só).
+export function comPausas(texto) {
+  return texto
+    .replace(/[[\]]/g, " ")
+    .replace(/([^\s.!?:;,])[ \t]*\n+/g, "$1.\n") // item de lista sem ponto final
+    .replace(/\s*\n\s*\n\s*/g, " [pause] ")
+    .replace(/\s*\n\s*/g, " [pause short] ")
+    .replace(/(?<!\b(?:Sr|Sra|Dr|Dra|Prof|Av|etc|nº|n))([.!?…;:])[ \t]+(?!\[pause)(?=\S)/giu, "$1 [pause short] ")
+    .replace(/^(?:\s*\[pause(?: short)?\])+|(?:\[pause(?: short)?\]\s*)+$/g, "")
+    .trim();
+}
+
 function limpar(valor) {
   return valor?.replace(/[^\x21-\x7E]/g, "").trim();
 }
@@ -50,13 +63,14 @@ export async function sintetizarVoz(texto, vozId) {
 }
 
 async function sintetizarParte(texto, voz, chave) {
+  const chirp = voz.includes("Chirp3");
   const resp = await fetch(GOOGLE_TTS_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": chave },
     body: JSON.stringify({
-      input: { text: texto },
+      input: chirp ? { markup: comPausas(texto) } : { text: texto },
       voice: { languageCode: "pt-BR", name: voz },
-      audioConfig: { audioEncoding: "MP3" },
+      audioConfig: { audioEncoding: "MP3", ...(chirp && { speakingRate: 0.95 }) },
     }),
   });
   if (!resp.ok) {
