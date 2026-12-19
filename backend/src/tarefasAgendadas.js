@@ -9,6 +9,7 @@ import { enviarPush, pushAtivo } from "./push.js";
 import { listarTarefas, listarContas, documentosComValidade, avancarTarefasRecorrentes, apagarTarefasConcluidasAntigas } from "./db.js";
 import { listarCirurgiasDoDia } from "./cmot.js";
 import { listarContasJatai } from "./jatai.js";
+import { listarCompromissos } from "./agendaGoogle.js";
 import { contasParaAvisar, gerarContasFixas } from "./financas.js";
 import { sincronizarFixa } from "./calendarioSync.js";
 import { enviarLembretes } from "./lembretes.js";
@@ -83,7 +84,13 @@ async function rodarLembreteDiario() {
     return [];
   });
 
-  if (!tarefas.length && !contas.length && !cirurgias.length && !contasJatai.length) return; // nada pra avisar hoje
+  let semGoogle = null; // se o Google falhar, o resumo diz: silêncio pareceria dia livre
+  const compromissos = await listarCompromissos(hoje, hoje).catch((err) => {
+    semGoogle = err.message;
+    return [];
+  });
+
+  if (!tarefas.length && !contas.length && !cirurgias.length && !contasJatai.length && !compromissos.length && !documentos.length && !semGoogle) return; // nada pra avisar hoje
 
   const linhas = [`Bom dia, Aedo! Resumo de ${hoje.split("-").reverse().join("/")}:`, ""];
   if (cirurgias.length) {
@@ -95,6 +102,12 @@ async function rodarLembreteDiario() {
     }
     linhas.push("");
   }
+  if (compromissos.length) {
+    linhas.push("Compromissos de hoje (Google Agenda):");
+    for (const e of compromissos) linhas.push(`- ${e.hora || "dia inteiro"} · ${e.titulo}${e.local ? ` — ${e.local}` : ""}`);
+    linhas.push("");
+  }
+  if (semGoogle) linhas.push(`Atenção: ${semGoogle}`, "");
   if (tarefas.length) {
     linhas.push("Tarefas de hoje:");
     for (const t of tarefas) linhas.push(`- ${t.titulo}${t.hora ? ` (${t.hora})` : ""}`);
@@ -121,7 +134,7 @@ async function rodarLembreteDiario() {
     }
   }
 
-  const totalItens = tarefas.length + contas.length + cirurgias.length + contasJatai.length + documentos.length;
+  const totalItens = tarefas.length + contas.length + cirurgias.length + contasJatai.length + documentos.length + compromissos.length;
 
   if (process.env.BACKUP_EMAIL_USER && process.env.BACKUP_EMAIL_PASS) {
     try {
@@ -139,11 +152,14 @@ async function rodarLembreteDiario() {
   if (pushAtivo()) {
     const partes = [];
     if (cirurgias.length) partes.push(`${cirurgias.length} cirurgia(s)`);
+    for (const e of compromissos.slice(0, 3)) partes.push(`${e.hora ? `${e.hora} ` : ""}${e.titulo}`);
+    if (compromissos.length > 3) partes.push(`e mais ${compromissos.length - 3} compromisso(s)`);
     if (tarefas.length) partes.push(`${tarefas.length} tarefa(s)`);
     for (const c of contas.slice(0, 3)) partes.push(`pagar ${c.titulo} (${c.vencimento < hoje ? "atrasada" : c.vencimento === hoje ? "hoje" : c.vencimento.split("-").reverse().slice(0, 2).join("/")})`);
     if (contas.length > 3) partes.push(`e mais ${contas.length - 3} conta(s)`);
     for (const d of documentos) partes.push(`${d.tipo_doc} ${d.faltam ? `vence em ${d.faltam} dia${d.faltam > 1 ? "s" : ""}` : "vence hoje"}`);
     if (contasJatai.length) partes.push(`${contasJatai.length} conta(s) do Jataí`);
+    if (semGoogle) partes.push(semGoogle);
     await enviarPush({ titulo: "Bella — resumo do dia", corpo: partes.join(" · "), url: "/" });
     console.log("[agendado] Lembrete diário enviado por notificação push.");
   }
@@ -154,9 +170,13 @@ async function rodarAvisoAmanha() {
   const amanha = somarDias(isoDeHoje(), 1);
   const tarefas = listarTarefas().filter((t) => t.status !== "concluida" && t.data === amanha);
   const cirurgias = await listarCirurgiasDoDia(amanha).catch(() => []);
+  const compromissos = await listarCompromissos(amanha, amanha).catch((err) => [{ titulo: err.message }]);
   const itens = [
-    ...cirurgias.map((c) => `${c.horario || "Sem horário"} cirurgia: ${c.procedimento}`),
-    ...tarefas.map((t) => `${t.hora ? `${t.hora} ` : ""}${t.titulo}`),
+    ...[
+      ...cirurgias.map((c) => [c.horario, `${c.horario || "Sem horário"} cirurgia: ${c.procedimento}`]),
+      ...compromissos.map((e) => [e.hora, `${e.hora ? `${e.hora} ` : ""}${e.titulo}`]),
+      ...tarefas.map((t) => [t.hora, `${t.hora ? `${t.hora} ` : ""}${t.titulo}`]),
+    ].sort((a, b) => (a[0] || "99").localeCompare(b[0] || "99")).map(([, texto]) => texto),
     ...listarContas().filter((c) => c.status !== "pago" && c.vencimento === amanha).map((c) => `Vence amanhã: ${c.titulo}`),
   ];
   if (!itens.length) return;
@@ -216,4 +236,4 @@ export function iniciarTarefasAgendadas() {
 }
 
 // Exportadas para teste manual/debug — não chamadas automaticamente.
-export { rodarBackupSemanal, rodarLembreteDiario };
+export { rodarBackupSemanal, rodarLembreteDiario, rodarAvisoAmanha };

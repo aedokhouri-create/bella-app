@@ -27,6 +27,7 @@ import {
   pushTestar,
   listarModelos,
   listarCirurgias,
+  listarCompromissos,
   listarContasJatai,
   apagarModelo,
 } from "./api.js";
@@ -863,6 +864,8 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
   }, []);
 
   const [semCmot, setSemCmot] = useState(false);
+  const [compromissos, setCompromissos] = useState([]);
+  const [semGoogle, setSemGoogle] = useState("");
 
   useEffect(() => {
     let atual = true;
@@ -871,6 +874,10 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
     listarCirurgias(isoDe(mesAtual), isoDe(fim))
       .then((l) => atual && (setCirurgias(l), setSemCmot(false)))
       .catch(() => atual && setSemCmot(true));
+    setCompromissos([]);
+    listarCompromissos(isoDe(mesAtual), isoDe(fim))
+      .then((l) => atual && (setCompromissos(l), setSemGoogle("")))
+      .catch((e) => atual && setSemGoogle(e.message || "Não consegui ler o Google Agenda agora."));
     return () => {
       atual = false;
     };
@@ -881,6 +888,21 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
     for (const c of cirurgias) (mapa[c.data] ||= []).push(c);
     return mapa;
   }, [cirurgias]);
+
+  // Compromisso de vários dias aparece em cada um deles.
+  const compromissosPorDia = useMemo(() => {
+    const mapa = {};
+    const inicio = isoDe(mesAtual);
+    const ultimo = isoDe(new Date(mesAtual.getFullYear(), mesAtual.getMonth() + 1, 0));
+    for (const e of compromissos) {
+      const d = new Date((e.data > inicio ? e.data : inicio) + "T12:00:00");
+      for (let iso = isoDe(d); iso <= e.fim && iso <= ultimo; iso = isoDe(d)) {
+        (mapa[iso] ||= []).push(iso === e.data ? e : { ...e, hora: null });
+        d.setDate(d.getDate() + 1);
+      }
+    }
+    return mapa;
+  }, [compromissos, mesAtual]);
 
   const itensPorDia = useMemo(() => {
     const mapa = {};
@@ -923,6 +945,7 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
   const hoje = isoDe(new Date());
   const itensDia = itensPorDia[diaSelecionado] || { tarefas: [], contas: [] };
   const cirurgiasDia = cirurgiasPorDia[diaSelecionado] || [];
+  const compromissosDia = compromissosPorDia[diaSelecionado] || [];
   const nomeMes = mesAtual.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
 
   const resumoMes = useMemo(() => {
@@ -977,10 +1000,12 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
           const pendentes = item ? item.tarefas.filter((t) => t.status !== "concluida").length : 0;
           const temConta = item && item.contas.length > 0;
           const ops = cirurgiasPorDia[iso] || [];
-          const total = (item ? item.tarefas.length + item.contas.length : 0) + ops.length;
+          const comps = compromissosPorDia[iso] || [];
+          const total = (item ? item.tarefas.length + item.contas.length : 0) + ops.length + comps.length;
           // Em tela grande, o dia mostra os compromissos por escrito.
           const textos = [
             ...ops.map((c) => ["cirurgia", `${c.horario || ""} ${c.procedimento}`]),
+            ...comps.map((e) => ["google", `${e.hora || ""} ${e.titulo}`]),
             ...(item?.tarefas || []).filter((t) => t.status !== "concluida").map((t) => ["tarefa", `${t.hora || ""} ${t.titulo}`]),
             ...(item?.contas || []).filter((c) => c.status !== "pago").map((c) => ["conta", c.titulo]),
           ];
@@ -1002,6 +1027,7 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
               {total > 0 && (
                 <span className="cal-pontos">
                   {ops.length > 0 && <span className="cal-ponto cirurgia" />}
+                  {comps.length > 0 && <span className="cal-ponto google" />}
                   {pendentes > 0 && <span className={"cal-ponto tarefa" + (temAlta ? " alta" : "")} />}
                   {temConta && <span className="cal-ponto conta" />}
                 </span>
@@ -1020,6 +1046,7 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
       </div>
 
       {semJatai && <p className="dica cal-sem-cmot">Não consegui buscar as contas do Jataí agora.</p>}
+      {semGoogle && <p className="dica cal-sem-cmot">{semGoogle}</p>}
       {semCmot && <p className="dica cal-sem-cmot">Não consegui buscar as cirurgias do Instituto Khouri agora.</p>}
 
       {sheetAberto && (
@@ -1035,8 +1062,16 @@ function Calendario({ tarefas, recarregar, setTarefas, contas, abrirForm }) {
                 </div>
               </div>
             ))}
+            {compromissosDia.map((e) => (
+              <div key={"g" + e.id} className="cal-item google">
+                <div className="cal-item-corpo">
+                  <div className="cal-item-titulo">{e.titulo}</div>
+                  <div className="cal-item-meta">{[e.hora ? (e.fim === e.data ? `${e.hora} às ${e.horaFim}` : e.hora) : e.data === e.fim ? "Dia inteiro" : `Até ${formatarData(e.fim)}`, e.local, "Google Agenda"].filter(Boolean).join(" · ")}</div>
+                </div>
+              </div>
+            ))}
             {itensDia.tarefas.length === 0 && itensDia.contas.length === 0 ? (
-              cirurgiasDia.length === 0 && <p className="dica">Nada marcado neste dia.</p>
+              cirurgiasDia.length === 0 && compromissosDia.length === 0 && <p className="dica">Nada marcado neste dia.</p>
             ) : (
               <>
                 {itensDia.tarefas.map((t) => (
@@ -1244,8 +1279,9 @@ function PainelBackup({ fechar, abrirSobre }) {
             tarefa e conta com data passa a aparecer sozinha no Calendário do iPhone.
           </p>
         )}
+        {calStatus?.agendaErro && <p className="erro">{calStatus.agendaErro}</p>}
         {calStatus?.drive && calStatus.driveErro && <p className="erro">{calStatus.driveErro}</p>}
-        {calStatus && calStatus.googleConfigurado && (!calStatus.google || !calStatus.drive || calStatus.driveErro) && (
+        {calStatus && calStatus.googleConfigurado && (!calStatus.google || !calStatus.drive || calStatus.driveErro || calStatus.agendaErro) && (
           <a className="btn-principal btn-baixar" href="/api/calendario/google/conectar">
             Conectar Google (agenda e Drive)
           </a>

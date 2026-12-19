@@ -3,6 +3,7 @@ import { Router } from "express";
 import { appleAtivo } from "../appleCalendar.js";
 import { googleAtivo, googleConectado, driveAutorizado, urlAutorizacao, concluirAutorizacao } from "../googleCalendar.js";
 
+import { agendaErro } from "../agendaGoogle.js";
 import { driveErro } from "../googleDrive.js";
 import { copiarArquivosParaDrive, faltamNoDrive } from "../relatorios.js";
 import { sincronizarPendentes } from "../calendarioSync.js";
@@ -11,7 +12,7 @@ import { isoDeHoje } from "../tarefasAgendadas.js";
 const router = Router();
 
 router.get("/status", (req, res) => {
-  res.json({ apple: appleAtivo(), google: googleConectado(), googleConfigurado: googleAtivo(), drive: driveAutorizado(), driveFaltam: faltamNoDrive(), driveErro: driveErro() });
+  res.json({ apple: appleAtivo(), google: googleConectado(), googleConfigurado: googleAtivo(), drive: driveAutorizado(), driveFaltam: faltamNoDrive(), driveErro: driveErro(), agendaErro: agendaErro() });
 });
 
 // Abre a tela de consentimento do Google (o doutor precisa clicar e autorizar uma vez).

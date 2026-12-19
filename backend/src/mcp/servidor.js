@@ -29,6 +29,8 @@ import {
   listarMemorias,
 } from "../db.js";
 import { listarCirurgiasDoDia } from "../cmot.js";
+import { listarCompromissos } from "../agendaGoogle.js";
+import { googleConectado } from "../googleCalendar.js";
 import { sincronizarTarefaApple, sincronizarTarefaGoogle, sincronizarContaApple, sincronizarContaGoogle } from "../calendarioSync.js";
 import { SITUACOES, atualizarRelatorio } from "../relatorios.js";
 import { textoConsultaRelatorios, gerarEGuardarDocumento } from "../relatoriosIA.js";
@@ -211,6 +213,28 @@ function criarServidor() {
         return resposta({ data: alvo, total: lista.length, cirurgias: lista });
       } catch (err) {
         return erro(`Não consegui consultar o CMOT agora (${err.message}).`);
+      }
+    }
+  );
+
+  server.registerTool(
+    "consultar_google_agenda",
+    {
+      title: "Compromissos do Google Agenda",
+      description: "Lista os compromissos da agenda do Google do Dr. Aedo num período (padrão: hoje). Não repete o que a Bella criou.",
+      inputSchema: {
+        de: z.string().regex(DATA).optional().describe("YYYY-MM-DD; padrão hoje"),
+        ate: z.string().regex(DATA).optional().describe("YYYY-MM-DD; padrão igual a 'de'"),
+      },
+      annotations: { ...leitura, openWorldHint: true },
+    },
+    async ({ de, ate }) => {
+      if (!googleConectado()) return erro("O Google não está conectado na Bella.");
+      const inicio = de || hojeBahia();
+      try {
+        return resposta(await listarCompromissos(inicio, ate || inicio));
+      } catch (err) {
+        return erro(err.message);
       }
     }
   );

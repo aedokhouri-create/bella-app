@@ -222,4 +222,5 @@ export async function baixarArquivoRelatorio(id) {
   return res.blob();
 }
 export const listarCirurgias = (de, ate) => fetch(`/api/agenda/cirurgias?de=${de}&ate=${ate}`).then(json);
+export const listarCompromissos = (de, ate) => fetch(`/api/agenda/google?de=${de}&ate=${ate}`).then(json);
 export const listarContasJatai = () => fetch("/api/agenda/jatai").then(json);

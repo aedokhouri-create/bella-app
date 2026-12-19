@@ -70,6 +70,7 @@ export async function concluirAutorizacao(code, estado) {
   }
   setConfig(CHAVE_REFRESH_TOKEN, tokens.refresh_token);
   setConfig(CHAVE_ESCOPOS, tokens.scope || "");
+  setConfig("google_agenda_erro", "");
   clienteAutenticadoCache = null; // a próxima chamada já usa a conexão nova
 }
 
@@ -90,6 +91,8 @@ async function obterCalendarioApi() {
   return google.calendar({ version: "v3", auth });
 }
 
+const MARCA = { private: { bella: "1" } }; // reconhece depois o que foi criado pela Bella
+
 function montarEvento({ titulo, descricao, data, hora }) {
   if (hora) {
     const inicio = `${data}T${hora}:00`;
@@ -100,6 +103,7 @@ function montarEvento({ titulo, descricao, data, hora }) {
     return {
       summary: titulo,
       description: descricao || undefined,
+      extendedProperties: MARCA,
       start: { dateTime: inicio, timeZone: "America/Bahia" },
       end: { dateTime: fim, timeZone: "America/Bahia" },
     };
@@ -107,6 +111,7 @@ function montarEvento({ titulo, descricao, data, hora }) {
   return {
     summary: titulo,
     description: descricao || undefined,
+    extendedProperties: MARCA,
     start: { date: data },
     end: { date: data },
   };

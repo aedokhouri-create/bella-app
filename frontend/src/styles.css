@@ -791,3 +791,9 @@ button.cofre-linha { cursor: pointer; }
 .fin-trilho > span { display: block; height: 100%; border-radius: 4px; background: var(--destaque); }
 .fin-titulo { font-size: 15px; font-weight: 600; color: var(--cinza); padding-top: 8px; }
 .btn-nova-nota { border-color: var(--destaque); color: var(--destaque); cursor: pointer; }
+
+/* Compromissos do Google Agenda */
+.cal-ponto.google { background: #8e5bd0; }
+.cal-item.google { border-left-color: #8e5bd0; }
+.cal-textos .google { background: rgba(142, 91, 208, 0.16); color: var(--texto); }
+.cal-item-meta { flex-wrap: wrap; overflow-wrap: anywhere; }

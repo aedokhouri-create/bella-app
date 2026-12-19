@@ -369,6 +369,14 @@ export function salvarSyncAppleTarefa(id, uid, url) {
   db.prepare("UPDATE tarefas SET cal_apple_uid = ?, cal_apple_url = ? WHERE id = ?").run(uid, url, id);
 }
 
+// Eventos que a Bella criou no Google (para não mostrar duas vezes o mesmo compromisso).
+export function idsNoGoogle() {
+  return new Set(
+    db.prepare("SELECT cal_google_id AS id FROM tarefas WHERE cal_google_id IS NOT NULL UNION SELECT cal_google_id FROM contas_pagar WHERE cal_google_id IS NOT NULL")
+      .all().map((l) => l.id)
+  );
+}
+
 export function salvarSyncGoogleTarefa(id, googleId) {
   db.prepare("UPDATE tarefas SET cal_google_id = ? WHERE id = ?").run(googleId, id);
 }
