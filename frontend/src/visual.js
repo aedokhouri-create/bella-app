@@ -1,5 +1,6 @@
-// A Bella muda de visual a cada dia. Para acrescentar um, ponha a capa e o rosto aqui
-// (e o vídeo dela falando, se houver; a capa é o último quadro dele, para a troca não dar salto).
+// A Bella muda de visual a cada dia. Para acrescentar um, ponha a capa, o rosto
+// e o vídeo dela dizendo "Oi, Aedo!", que também serve, sem som, para as respostas;
+// a capa é o último quadro do vídeo, para a troca não dar salto.
 import capaBlazer from "./assets/bella/capa-blazer.jpg";
 import capaOculos from "./assets/bella/capa-oculos.jpg";
 import capaSolto from "./assets/bella/capa-solto.jpg";

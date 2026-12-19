@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CHAVE_VOZ_ESCOLHIDA, cumprimentar, falar, liberarSom, pararFala, vozEscolhida } from "./voz.js";
 import Conversa from "./Conversa.jsx";
@@ -152,14 +153,14 @@ export default function App() {
           aria-label={estadoBella === "falando" ? "Parar a Bella" : "Ouvir a Bella"}
           onClick={() => {
             if (estadoBella === "falando") return pararFala();
-            setAba("conversa");
+            flushSync(() => setAba("conversa")); // o vídeo precisa estar na tela ainda dentro do toque
             cumprimentar();
           }}
         >
           <img className={"bolha-foto " + estadoBella} src={visualDoDia().rosto} alt="" />
           <strong>{APP_NAME}</strong>
         </button>
-        {aba === "conversa" && visualDoDia().video && estadoBella !== "inicio" && (
+        {aba === "conversa" && estadoBella !== "inicio" && (
           <div className={"presenca" + (estadoBella === "falando" ? " aberta" : "")} aria-hidden="true">
             <BellaViva visual={visualDoDia()} falando={estadoBella === "falando"} />
           </div>

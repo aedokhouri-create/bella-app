@@ -39,6 +39,7 @@ export function pararFala() {
   vez++;
   avisar(false);
   window.speechSynthesis?.cancel();
+  video?.pause();
   if (tocador) {
     tocador.onended = tocador.onerror = null;
     tocador.pause();
@@ -100,11 +101,25 @@ export async function falar(texto, aoTerminar, escolhida = vozEscolhida()) {
   window.speechSynthesis.speak(u);
 }
 
-// Tocar na foto dela: cumprimenta pelo nome (o iPhone só libera som depois de um toque).
+// O vídeo dela que está na tela, tocado com som no cumprimento.
+let video = null;
+export function registrarVideo(v) {
+  video = v;
+  return () => {
+    if (video === v) video = null;
+    v.pause();
+  };
+}
+
+// Tocar na foto dela: cumprimenta pelo nome (o iPhone só libera som dentro do toque).
 export function cumprimentar() {
-  const h = new Date().getHours();
-  const ola = h < 5 || h >= 18 ? "Boa noite" : h < 12 ? "Bom dia" : "Boa tarde";
-  const restos = ["Tudo bem com você? Em que eu posso te ajudar?", "Como foi o seu dia? Me conta, do que você precisa?", "Pode falar comigo. Do que você precisa agora?"];
   liberarSom();
-  falar(`${ola}, Dr. Aedo Khouri! ${restos[Math.floor(Math.random() * restos.length)]}`);
+  pararFala();
+  const minha = vez;
+  const semVideo = () => minha === vez && falar("Oi, Aedo! Tudo certo por aí? Me conta, o que vamos resolver hoje?");
+  if (!video) return semVideo();
+  video.muted = false;
+  video.currentTime = 0;
+  video.onended = () => minha === vez && avisar(false);
+  video.play().then(() => minha === vez && avisar(true)).catch(semVideo);
 }
